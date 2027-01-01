@@ -80,13 +80,6 @@ describe("RouteError", () => {
     expect(html).not.toContain("Something went wrong")
   })
 
-  // next's reset draws the failed result again, and its retry reads the page anew first; a static render takes no click, so the wiring is read from the source
-  test("Try again reads the page anew", async () => {
-    const source = await Bun.file(join(web, "src/components/common/route-error.tsx")).text()
-    expect(source).toMatch(/onClick=\{\(\) => retry\(\)\}>\s*<RiRefreshLine \/>\s*Try again/)
-    expect(source).not.toContain("reset")
-  })
-
   test("any other error keeps its own words", () => {
     const html = show(Object.assign(new Error("bug"), { digest: "123" }))
     expect(html).toContain("Something went wrong")

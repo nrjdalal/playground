@@ -779,7 +779,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   `ext put <scope> list`; `ext add`, `import`, `init`, `link`, `order`, `remove`, `sync` and `unlink`, but `--dry-run` on `add`, `import` and `init`; `migrate`; `uninstall --purge`;
   and `settings set` or `reset` of a key a guard reads: `ext.links`, `ext.order`, `ext.repos`, `factory.archiveRepo`, `factory.deployDomains`, `factory.publicRepo`, `github.pollMinutes`, `github.reviewerRepos`, `github.reviewers`, `glm.readOnlyLoad5`, `live.branch`, `owner.names`, `paths.codeRoot`, `sessions.aliases`, `sessions.names`, `slack.gatedSends`, `usage.keychainService`,
   `wa.alert`, whose Approve stands in for that WhatsApp number's first message (ADR 0028) and which ops-wa also writes from the owner's own WhatsApp message (ADR 0032), `wa.alertCheck`, the checker ops-wa runs for an urgent alert (ADR 0034), `wa.device` and `wa.owner`, the number ops-wa links as and the one it takes orders from,
-  `wa.guestPolicy` and `wa.replyPolicy`, the policy lines ops-wa hands the dispatcher (ADR 0030), and `yard.logReaders`, the bots this Mac answers a read of the dispatcher's log for,
+  `wa.guestPolicy` and `wa.replyPolicy`, the policy lines ops-wa hands the dispatcher (ADR 0030),
   and of every ops job's `jobs.<name>`,
   and `settings import-jobs` but its `--dry-run`, which writes a `jobs.<name>` for each job its file lists,
   whose refusal names the Inbox guard decision whose Approve writes it.
@@ -789,7 +789,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A `settings set <key> <value>` whose one option is `--propose` runs too, since ops-wa asks the owner and writes on his yes, and a CLI from before the flag stops at it needing a value ([ADR 0041](../../.agents/adr/0041-a-sessions-proposed-setting-is-set-by-the-owners-yes.md));
   a `settings reset <key>` whose one option is `--propose` runs the same way, a CLI from before that form stopping at its missing `--reason` ([ADR 0049](../../.agents/adr/0049-the-owners-yes-resets-a-proposed-setting.md));
   the flag inside a quoted word, twice, or beside any other option or a further word frees nothing.
-  A test holds that list to every key a hook names, to `ext.order`, which orders the extensions every guard reads, to spawn.sh's `paths.codeRoot` and to `yard.logReaders`; spawn.sh's `gates.*` stay open, as capacity tuning Ops adjusts in normal upkeep.
+  A test holds that list to every key a hook names, to `ext.order`, which orders the extensions every guard reads, and to spawn.sh's `paths.codeRoot`; spawn.sh's `gates.*` stay open, as capacity tuning Ops adjusts in normal upkeep.
   Two of them only tune a number, so the Ops lead sets them as it sets spawn.sh's `gates.*`, on a line that holds the `playground` call alone.
   The Ops lead is `opsLead` in `role.ts`: the lead role, whose name in Claude Code's registry has the roster's `ops` kind.
   It sets `glm.readOnlyLoad5` to a positive number.
@@ -1299,12 +1299,13 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 - ALWAYS: File a new Linear ticket only after the owner's yes, and keep the factory out of Linear and out of every guarded org's ticket, PR, commit, branch, comment, Slack message or DM, and file in its repo: playbook's **tickets** rule, since the factory is no project of the org's and stays out of its records in any shape.
   A session started with `PLAYGROUND_ROLE` set (every factory spawn, by the launch line in playbook's SPAWN.md, Launch, model and effort), or with no role but a factory name in Claude Code's registry (`scripts/hooks/role.ts`, for a session resumed without its settings), runs the PreToolUse hook `scripts/hooks/no-linear-ticket.ts`,
   run on Bash by [guards](#guards), registered in both settings files on the file tools and every create-issue tool, and in the ticket skill's and playbook's frontmatter, Bash included,
-  so it also runs in a guarded org's checkout whose session loads either; without the variable or a factory name it allows everything, so the owner's own sessions file freely.
+  so it also runs in a guarded org's checkout whose session loads either; without the variable, a factory name, or a dispatcher's name or slot that is no place in the factory (below), it allows everything, so the owner's own sessions file freely.
   It refuses a call that files a new Linear ticket (`save_issue` with no `id`, a Linear server's create-issue tool, a GraphQL `issueCreate` or `issueBatchCreate` sent by curl, by `gh api` to a URL off GitHub, or by inline script code) unless `ticket-approvals/<team>-<UTC date>.json` in the data folder names its title;
   a GraphQL create is refused even then, since its `teamId` matches no approval.
   Only the dispatcher's refusal names that path and the approval's shape, `{"ask": "<the Inbox decision's id>", "titles": ["<title>"]}` adding each title approved for that team that day, so the dispatcher writes the approval from its refusal.
   Its `<team>` is the team as `save_issue` names it, lowercased with each run of other characters one hyphen (`AI Platform` is `ai-platform`).
   The same folder holds the owner's dated hooks-off exceptions, `hooks-off-<UTC date>.json`, which [no-ours-merge](#no-ours-merge) reads.
+  A session whose name is a dispatcher's with a number that is no place in the factory (`dispatcher-7`), or whose roster row holds a `slot` that is none, is judged as an orchestrator is (`strayDispatcher()` in `scripts/hooks/role.ts`).
   Any other role is refused a Write, Edit, MultiEdit or NotebookEdit into that folder, or a Bash command with a word that names a path in it; an interpreter's code that builds the path itself is not read.
   It fails closed on any call that reads as filing a ticket, a Linear API call whose body it cannot read included; when it cannot start it refuses, and a timeout acts as [Registered in both settings files](#registered-in-both-settings-files) says.
   The refusal of a body it cannot read names the fix, the query written with the Write tool first and named by its literal absolute path in a call of its own (`curl -d @/abs/query.json`, `gh api --input /abs/query.json`), and says none of the call's commands ran.
@@ -1580,7 +1581,12 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A single such part (`"$O"/d`), or a variable after a name (`$S/p$v`), runs, as it does in Claude Code.
   It also refuses an `rm` or an `rmdir` of a name directly in `/` (`/scratchpad_*`, `/x`), which the session moves into its scratchpad, removing a folder there with `playground rm <literal path>`, an `rmdir` into `$TMPDIR` too, since no-raw-delete refuses an `rm` of a `$TMPDIR` path.
   A name a level deeper (`/usr/x`) and a redirect into `/` run, as they do in Claude Code.
-  It fails open on a call it cannot read.
+- It also refuses a zsh form Claude Code's reader does not know, wherever the shell expands it, since Claude Code then cannot rule out a removal and stops whatever the command does:
+  a parameter flag (`${(f)F}`), an expansion in an expansion (`${${F}}`, `${$(ls)}`) and a subscript flag with a word right after it (`${a[(r)x]}`), each measured with a probe.
+  Its reason names the plain form (`echo "$F" | while read -r f; do ...; done`), and has a command that deletes something go to the session's manager, or from the dispatcher to the owner, rather than out again in another form.
+  The same text runs in single quotes, a comment or a heredoc with a quoted end word, as do `${=F}`, `${F:u}`, `$a[1]`, a split or a join of an expansion (`${=${F}}`, `${^${F}}`) and arithmetic in a subscript (`${a[(i+1)%n]}`).
+  The list is not whole (a `sed` script with `$$(` in it stops too), so add a form once a probe has measured it; [session-state](#session-state) refuses the rest in the dispatcher's session.
+- It fails open on a call it cannot read.
 
 ## no-protected-push
 
@@ -1593,7 +1599,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   a configured push refspec or `push.default=matching`, a pushInsteadOf rule over the remote, `-c`, `--config-env`, `--git-dir`, `--work-tree` or a `GIT_DIR` or `GIT_CONFIG` variable, refs from `xargs`, `git send-pack`, `git subtree push`, and an alias whose text names a push.
   A push inside a run-slot call counts the commands before that call, never the call itself.
   One set of variables reads as moving no push: the closed sandbox's git env config in the session's own environment (`scripts/README.md`, spawn.sh), `GIT_CONFIG_COUNT` with every `GIT_CONFIG_KEY_<n>` below it `commit.gpgsign` and every `GIT_CONFIG_VALUE_<n>` `false`, and no other git variable (`signingOff`); a near miss of it, the set typed on the line and `-c` stay refused.
-- Two pushes to `main` stay outside it: ops-ext-sync's `HEAD:main` push lands in an extension repository, and `ensure-remote-branches.ts` runs as lefthook's pre-push step, never as a session's Bash call.
+- Two pushes to `main` stay outside it: ops-ext-sync's push to `main` lands in an extension repository, and `ensure-remote-branches.ts` runs as lefthook's pre-push step, never as a session's Bash call.
 - It refuses the other routes onto either branch of the factory's repository too, past any wrapper but `echo` and `printf`, each with a repository or folder it cannot read counted as the factory's:
   - `gh pr merge`, the repository read from a pull request URL, else the last `-R`, else `GH_REPO` and the checkout's remotes; its `--help` runs.
     Under `xargs` it is judged again with each text xargs may give it from its input, appended or in place of its `-I` or `-J` string, so a pull request URL or a `-R` there places the merge, and an input the hook cannot read (a file, a substitution's output, a quote or a backslash) is refused.
@@ -1970,6 +1976,11 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   ops-unstick's api-error stop leaves such a stop to this job (`resume_owned` in `scripts/ops/unstick/run.py`) and keeps the ones no hook recorded.
   Each pass it also reads each such live session's executable (lsof's first txt file for its pid), and when that file no longer exists, as after a Claude Code update deletes the old one, it tells the session's lead once per process to close and resume it, a manager's to the dispatcher and the dispatcher's to the ops seat, which respawns it,
   since tccd cannot attribute such a process and macOS then denies the Desktop folder to every herdr session.
+- It denies a permission prompt the moment it opens in a session that must stay free for the owner, so the session goes on at once rather than after Claude Code's 120 s: the roles in `UNANSWERED`, the dispatcher's alone, a subagent's prompt there included.
+  Every other session's prompt waits for its manager, and it denies no AskUserQuestion or ExitPlanMode in any session: a plan waits for the owner, and [no-chat-question](#no-chat-question) says which sessions may open a question.
+  The answer is Claude Code's `PermissionRequest` decision (`promptRefusal()`), always `deny`, never `allow`, and the record is written as for any prompt.
+  Claude Code's input names no reason for its prompt, so the message says the command could not be read only when it holds a form [no-prompt-stop](#no-prompt-stop) knows; any other is told that it would have waited, a Bash call also to try a simpler shape.
+  Both have a call that deletes something go to the owner in words, never out again in another form.
 
 ## writing-first
 

@@ -7,7 +7,7 @@
 Run a team of Claude agents.
 
 Playground runs the Claude Code sessions on your computer as a team, with a Dashboard to watch and steer it.
-You talk to one session, the dispatcher. It hands each ask to the managers and workers that own it, and each worker builds in a git worktree of its own.
+You talk to the dispatcher, and to any other session when you want to. The dispatcher hands each ask to the managers and workers that own it, and each worker builds in a git worktree of its own.
 The Dashboard shows what every session is doing, what waits on you, and what they made.
 
 Playground runs on your own computer, a Mac, or Linux on arm64. It is not yet checked on Linux x64.
@@ -47,7 +47,7 @@ When something does not start, run `playground doctor`, or see [Troubleshooting]
 
 ## What you get
 
-- **Chat**: talk to your dispatcher, send it files, and run its skills from the `/` menu.
+- **Chat**: talk to your dispatcher, or any live agent, send it files, and run its skills from the `/` menu.
 - **Threads**: keep a conversation with your dispatcher to one topic; pin, rename or archive it.
 - **Inbox**: answer the decisions and drafts your sessions post, see the pages and pictures they attach, and read their updates.
 - **Agents**: each session's light at a glance: blue while it works, orange while it waits on something, red when it needs you, green once its work has merged. Each has a view of its own, whose Pages tab holds the pages it made.
@@ -81,8 +81,7 @@ Model- or user-reachable.
 - **[pr](./extensions/core/skills/pr/SKILL.md)**: Use when writing a PR body.
 - **[pr-board](./extensions/core/skills/pr-board/SKILL.md)**: Build and refresh the open-PR board, the Inbox card with one row per open PR and lean notes: fetch the rows, render the card, and edit it only when its words changed; ops-tick's `pr-board` beat does it every 5 minutes. Before any merge on the owner's word, it runs the fresh head check.
 - **[shell-pane](./extensions/core/skills/shell-pane/SKILL.md)**: Run a command in a plain shell pane with no Claude in it, on the playground-probes herdr server: open a pane, run a command that every Bash guard has passed, read its output and exit status back (unknown with no exit marker, never a pass), and close the pane. It suits a step that needs a terminal that outlives one tool call, never a login or anything that waits on a keypress.
-- **[to-inbox](./extensions/core/skills/to-inbox/SKILL.md)**: Write every message the owner reads at a glance, an Inbox item or a reply in chat, Slack or Yard: a picture of the point first with a short note (a diff, an ASCII drawing, before and after shots, a work status block, or an HTML demo page), then emoji bullets on a card and plain ones in chat, in plain words (the plain-words skill), one callout when a fact must not be missed, what Approve does on a card, each drawing within the drawing width, and times in the owner's zone. Every factory session loads it before every `playground ask new` and every message to the owner (the **talk** rule).
-- **[yard](./extensions/core/skills/yard/SKILL.md)**: Read and post to Yard, the hosted chat of channels and DMs, from this Mac with `playground yard`: sign in with a token, list channels, read one, post to one, answer a Yard mention the Inbox shows or a bot's message the relay brings, and make or revoke a bot.
+- **[to-inbox](./extensions/core/skills/to-inbox/SKILL.md)**: Write every message the owner reads at a glance, an Inbox item or a reply in chat or Slack: a picture of the point first with a short note (a diff, an ASCII drawing, before and after shots, a work status block, or an HTML demo page), then emoji bullets on a card and plain ones in chat, in plain words (the plain-words skill), one callout when a fact must not be missed, what Approve does on a card, each drawing within the drawing width, and times in the owner's zone. Every factory session loads it before every `playground ask new` and every message to the owner (the **talk** rule).
 
 ### User-invoked
 

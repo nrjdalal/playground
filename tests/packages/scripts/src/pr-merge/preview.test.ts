@@ -230,8 +230,19 @@ describe("the preview gate holds a visible web change for the owner's yes", () =
     expect(onCard(asked(["Merge #12, #13 as shown"], swapped))?.ok).toBe(false)
   })
 
+  test("a row that ends (Recommended), as playground ask tells its poster to end a pick, passes", () => {
+    for (const label of ["Merge #12 as shown", "Merge #12, #13 as shown"])
+      expect(onCard(asked([`${label} (Recommended)`], batch))?.ok).toBe(true)
+  })
+
   test("a row in any other words refuses", () => {
-    for (const label of ["Merge #12", "Do not merge #12 as shown", "Merge #12 as shown later"])
+    for (const label of [
+      "Merge #12",
+      "Do not merge #12 as shown",
+      "Merge #12 as shown later",
+      "Merge #12 as shown (Recommended) later",
+      "Merge #12 as shown (Risky)",
+    ])
       expect(onCard(asked([label], batch))?.ok).toBe(false)
   })
 

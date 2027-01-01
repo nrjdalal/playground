@@ -43,8 +43,6 @@ export const apiHono = {
     PLAYGROUND_SDK_PERMISSION_MODE: process.env.PLAYGROUND_SDK_PERMISSION_MODE,
     PLAYGROUND_SDK_PROBE_DIR: process.env.PLAYGROUND_SDK_PROBE_DIR,
     PLAYGROUND_TUNNEL_HOST: process.env.PLAYGROUND_TUNNEL_HOST,
-    YARD_API_URL: process.env.YARD_API_URL,
-    YARD_WEB_URL: process.env.YARD_WEB_URL,
   },
   server: {
     NODE_ENV,
@@ -81,9 +79,6 @@ export const apiHono = {
     PLAYGROUND_SDK_PROBE_DIR: z.string().optional(),
     // the tunnel's hostname (org.ts validates it), whose http origin is trusted above
     PLAYGROUND_TUNNEL_HOST: z.string().optional(),
-    // the hosted Yard this Playground reads and posts to with the Mac's token: its API, and its web for the pages a card's Approve opens, a pending post's and an invite request's; unset, Yard stays off here
-    YARD_API_URL: z.url().optional(),
-    YARD_WEB_URL: z.url().optional(),
   },
 }
 

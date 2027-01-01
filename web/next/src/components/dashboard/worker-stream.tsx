@@ -146,7 +146,6 @@ import {
   type Outbox,
 } from "@/lib/chat"
 import { readChatPrefs, prefsOf, saveChatPrefs, useChatPrefs } from "@/lib/chat-mode"
-import { config } from "@/lib/config"
 import { fetchSubagentSteps, oneLine, type Older } from "@/lib/dashboard"
 import { stepOf } from "@/lib/live-activity"
 import { useMakerIcon } from "@/lib/model-icons"
@@ -163,6 +162,7 @@ import {
   canRetry,
   checkNote,
   deliveredAt,
+  heldBy,
   isNext,
   isUnsentMarker,
   landed,
@@ -175,6 +175,7 @@ import {
   undoState,
   UNSENT_MARKER,
   waiting as queuedFor,
+  WHY_HOLD_MS,
   type OutboxMessage,
 } from "@/lib/outbox"
 import { fullTime } from "@/lib/time"
@@ -738,16 +739,18 @@ function seenInView(box: Element, content: Element): SeenInView | null {
   }
 }
 
-// A message sent from here before its transcript holds it, standing where it will land: it says where it is (sending, queued and why, sent, failed) and offers what can be done (pendingAction's unsend or dismiss, and retry, check it for me or edit once failed). A button that removes itself hands focus back to the composer.
+// A message sent from here before its transcript holds it, standing where it will land: it says where it is (sending, queued and why, sent, failed) and offers what can be done (pendingAction's unsend or dismiss, and retry, check it for me or edit once failed, edit only where a box takes the words). A button that removes itself hands focus back to the composer.
 function PendingMessage({
   composer,
   message,
+  noBox,
   now,
   worker,
 }: {
   // The id of the session's box, which Unsend, Dismiss or Retry hands focus back to once the button is gone.
   composer: string
   message: OutboxMessage
+  noBox: boolean
   now: Date
   worker: Worker
 }) {
@@ -763,6 +766,8 @@ function PendingMessage({
     next: isNext(outbox.messages, message),
   })
   const note = retryNote(message, limited)
+  const held = heldBy(message, { commandSince: worker.commandSince, label, now })
+  const why = useTypedHold(held?.since ?? null, WHY_HOLD_MS) ? held?.why : undefined
   const files = message.attachments.length
   // A button's name quotes its message, or counts its files when it has no words.
   const short = oneLine(message.text, 40) || `${files} file${files === 1 ? "" : "s"}`
@@ -793,7 +798,7 @@ function PendingMessage({
           "text-2xs min-h-6 gap-x-2 text-right",
           failed && "text-destructive flex-wrap",
         )}
-        label={status}
+        label={why ?? status}
         mark={statusMark(message)}
         action={
           action === "unsend" ? (
@@ -819,6 +824,11 @@ function PendingMessage({
       >
         {failed ? <span aria-hidden="true">{status}</span> : null}
         {note ? <span aria-hidden="true">{note}</span> : null}
+        {why ? (
+          <span aria-hidden="true" className="min-w-0 truncate">
+            {why}
+          </span>
+        ) : null}
         {failed && canRetry(message.code) ? (
           <FooterAction
             Icon={RiRefreshLine}
@@ -840,7 +850,7 @@ function PendingMessage({
             }}
           />
         ) : null}
-        {failed && !config.hosted ? (
+        {failed && !noBox ? (
           <FooterAction
             Icon={RiEditLine}
             label={`Edit "${short}"`}
@@ -997,10 +1007,13 @@ const NO_STREAM: Omit<DashboardStream, "activity"> = {
 // A worker's steps as they happen, read from its chat (useChat): what a person or a peer asked it, then each turn of its own (its thinking, its words, each tool call and a subagent's run), with what waits on the owner slotted in where it was asked: its asks, and its Feed prompts under the latest step. Messages sent from here follow them as pending bubbles until its transcript holds them, and those it holds say when they arrived. Under it, the chat's Checkpoint bar holds its mode: Watching glides down through new rows at reading speed, Reading moves only by his hand.
 export function WorkerStream({
   needs,
+  noBox = false,
   now,
   worker,
 }: {
   needs: StreamNeed[]
+  // Whether the view shows a line in its box's place, so a failed message keeps its words here.
+  noBox?: boolean
   now: Date
   worker: Worker
 }) {
@@ -1518,7 +1531,7 @@ export function WorkerStream({
                           <NeedsYouCard
                             item={item.need.item}
                             now={now}
-                            onAnswer={config.hosted ? null : item.need.onAnswer}
+                            onAnswer={item.need.onAnswer}
                             resolution={item.need.resolution}
                           />
                           {needsYouAnchor(item.need.item.id) === newest ? status : null}
@@ -1568,6 +1581,7 @@ export function WorkerStream({
                       <PendingMessage
                         composer={composer}
                         message={message}
+                        noBox={noBox}
                         now={now}
                         worker={worker}
                       />

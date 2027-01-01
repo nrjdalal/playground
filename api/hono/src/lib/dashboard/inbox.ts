@@ -10,6 +10,7 @@ import {
   answerPayloadSchema,
   choicesOf,
   CLOCKS_STOPPED_AT,
+  draftWord,
   HEX64,
   MAX_OPTIONS,
   multiSelect,
@@ -61,6 +62,7 @@ import {
   lt,
   lte,
   or,
+  type SQL,
   sql,
   TransactionRollbackError,
 } from "drizzle-orm"
@@ -94,7 +96,7 @@ import { ID_PATTERN } from "./attachments"
 import { checkoutRoot, currentSource, type DashboardSource } from "./fixture"
 import { OWNER_APPS } from "./owner-apps"
 
-// Playground's Inbox: what the factory posts for the owner, one row of inbox_item each, through the bun run ask CLI alone. A decision previews exactly what Approve does, a draft is a Slack message or Linear comment to send, and an update is an outcome to read. The dashboard records his answer and types it into the posting session through deliver(); the dashboard itself never sends a message, merges or files anything, sharing only a Slack send's files (filesToUpload) and running only the step an accept's, a clone's, an apps change's, a grant's, a guard setting's, an own account change's or a root step's Approve names (stepOf). Nothing here imports the API's env or an @/ path, so the CLI runs from any shell and the web reads its types.
+// Playground's Inbox: what the factory posts for the owner, one row of inbox_item each, through the bun run ask CLI alone. A decision previews exactly what Approve does, a draft is a message to send, a mail, a Slack or WhatsApp text or a Linear comment, and an update is an outcome to read. The dashboard records his answer and types it into the posting session through deliver(); the dashboard itself never sends a message, merges or files anything, sharing only a Slack send's files (filesToUpload) and running only the step an accept's, a clone's, an apps change's, a grant's, a guard setting's, an own account change's or a root step's Approve names (stepOf). Nothing here imports the API's env or an @/ path, so the CLI runs from any shell and the web reads its types.
 
 const LIMITS = { changed: 4000, line: 200, link: 4000, name: 120, note: 3000, prs: 50 }
 
@@ -268,7 +270,7 @@ const vercelSinkSchema = z.strictObject({
   type: z.literal("vercel"),
 })
 
-// A Keychain item a card names: a typed one by name (slack, yard), or any of Playground's own by its full service (keychainSpec), always as this Mac's signed-in user.
+// A Keychain item a card names: a typed one by name (slack), or any of Playground's own by its full service (keychainSpec), always as this Mac's signed-in user.
 const playgroundService = z.string().regex(PLAYGROUND_SERVICE, "Must be a playground- service")
 const keychainItemField = z.union([z.enum(KEYCHAIN_ITEM_NAMES), playgroundService])
 
@@ -824,8 +826,6 @@ export const draftSchema = z.strictObject({
 export const OUTCOMES = ["alert", "decision", "finding", "merged", "shipped"] as const
 
 export const updateSchema = z.strictObject({
-  // a page the owner approves on in the browser, where a session never can: a pending Yard post's approve page, or an invite request's
-  approve: link,
   attachments,
   link,
   links: cardLinks,
@@ -986,14 +986,8 @@ export const isGo = (choice: string): boolean => (GO_CHOICES as readonly string[
 
 export const GO_CHOICES = ["approve", "draft", "edit", "send"] as const
 
-// Pure: whether a draft can be saved as a draft in its app: Slack's own MCP server saves one (slack_send_message_draft), while Linear's API has no mutation that creates a Draft, so a Linear comment, named by its link's host as the card names it, is only sent or discarded.
-export const savesDraft = (preview: InboxDraft): boolean => {
-  try {
-    return !preview.link || new URL(preview.link).hostname !== "linear.app"
-  } catch {
-    return true
-  }
-}
+// Pure: whether a draft can be saved as a draft in its app: Slack's own MCP server saves one (slack_send_message_draft), while Linear's API has no mutation that creates a Draft and no tool here saves another app's, so any other draft is only sent or discarded.
+export const savesDraft = (preview: InboxDraft): boolean => draftWord(preview) === "Slack draft"
 
 // The poster closed its own open item, having decided it another way (`bun run ask settle`): the owner gave no answer, so nothing is delivered.
 export type InboxSettled = {
@@ -1365,7 +1359,9 @@ function answerOf(
   if (action === "clear") return { answer: { choice: action }, status: "cleared" }
   if (action === "discard") return { answer: { choice: action }, status: "discarded" }
   if (action === "draft" && !savesDraft(item.preview)) {
-    return { message: "Linear has no draft API, so this draft is sent or discarded" }
+    return {
+      message: "Only a Slack draft can be saved as a draft, so this one is sent or discarded",
+    }
   }
   if (action === "send" || action === "draft") {
     if (text === "") return { message: "A draft cannot be empty" }
@@ -2062,7 +2058,7 @@ export async function editItem(
   return { item: toItem(row), ok: true, ...(reopens && { reopened: true as const }) }
 }
 
-// bun run ask new: an update whose poster already has one by that title in the same thread, or none, that it can still edit (its twin) edits that card on editItem's path, or leaves it as it is when the words match, so a repeat never makes a second card; anything else posts. postItem stays one card a call, since Yard's pendingCard gives two pending posts in one channel one title (api/hono/src/lib/yard/inbound.ts:127).
+// bun run ask new: an update whose poster already has one by that title in the same thread, or none, that it can still edit (its twin) edits that card on editItem's path, or leaves it as it is when the words match, so a repeat never makes a second card; anything else posts. postItem stays one card a call.
 export async function postOrEdit(
   db: Database,
   input: unknown,
@@ -2180,36 +2176,52 @@ export async function listItems(
       ),
     ),
   )
-  // what needs him and what waits on a verb are never capped, so a pile of unread updates cannot push a decision or a card in hand out of the list or the count; what is put away with Later, the archived and every set-aside (cleared) item not dismissed, however old, come too, for the Inbox's shelves
-  const [open, waiting, rest, shelved] = await Promise.all([
-    db.select().from(inboxItem).where(needsYou),
-    db.select().from(inboxItem).where(pending),
+  // the cap picks by the last change, never by ref, which no edit raises, and cuts no card pinned by a person, a session or its poster; the rows come newest first by when each was posted
+  const capped = (where: SQL | undefined, ...first: SQL[]) =>
     db
       .select()
       .from(inboxItem)
       .where(
         and(
-          sql`not (${needsYou})`,
-          awakeSql,
-          or(isNull(inboxItem.readAt), gt(inboxItem.updatedAt, since)),
+          where,
+          or(
+            gt(inboxItem.pinnedAt, OWNER_UNPINNED),
+            sql`${inboxItem.preview} ->> 'pinned' = 'true'`,
+            inArray(
+              inboxItem.id,
+              db
+                .select({ id: inboxItem.id })
+                .from(inboxItem)
+                .where(where)
+                .orderBy(...first, desc(inboxItem.updatedAt), desc(inboxItem.ref))
+                .limit(MAX_SHOWN),
+            ),
+          ),
         ),
       )
       .orderBy(desc(inboxItem.ref))
-      .limit(MAX_SHOWN),
-    db
-      .select()
-      .from(inboxItem)
-      .where(
-        or(
-          and(or(eq(inboxItem.status, "open"), eq(inboxItem.kind, "update")), sql`not ${awakeSql}`),
-          // an answered card he archived from Done (PG-1909)
-          sql`(${inboxItem.answer} ->> 'archivedAt' is not null and ${inboxItem.answer} ->> 'dismissedAt' is null)`,
-          // a set-aside item he dismissed has gone to Done, which keeps a week as every settled item does
-          and(eq(inboxItem.status, "cleared"), sql`${inboxItem.answer} ->> 'dismissedAt' is null`),
-        ),
-      )
-      .orderBy(desc(inboxItem.ref))
-      .limit(MAX_SHOWN),
+  // what needs him and what waits on a verb are never capped, so a pile of unread updates cannot push a decision or a card in hand out of the list or the count; what is put away with Later, the archived and every set-aside (cleared) item not dismissed, however old, come too, for the Inbox's shelves
+  const [open, waiting, rest, shelved] = await Promise.all([
+    db.select().from(inboxItem).where(needsYou),
+    db.select().from(inboxItem).where(pending),
+    capped(
+      and(
+        sql`not (${needsYou})`,
+        awakeSql,
+        or(isNull(inboxItem.readAt), gt(inboxItem.updatedAt, since)),
+      ),
+      // unread first, since Done stamps updatedAt too, so a bulk Done would push an unread update out
+      desc(isNull(inboxItem.readAt)),
+    ),
+    capped(
+      or(
+        and(or(eq(inboxItem.status, "open"), eq(inboxItem.kind, "update")), sql`not ${awakeSql}`),
+        // an answered card he archived from Done (PG-1909)
+        sql`(${inboxItem.answer} ->> 'archivedAt' is not null and ${inboxItem.answer} ->> 'dismissedAt' is null)`,
+        // a set-aside item he dismissed has gone to Done, which keeps a week as every settled item does
+        and(eq(inboxItem.status, "cleared"), sql`${inboxItem.answer} ->> 'dismissedAt' is null`),
+      ),
+    ),
   ])
   const seen = new Set([...open, ...waiting].map((row) => row.id))
   const recent = rest.filter((row) => !seen.has(row.id))

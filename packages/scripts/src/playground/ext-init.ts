@@ -21,6 +21,8 @@ import {
   setSetting,
   settingRows,
   unlinkExtension,
+  Unread,
+  unreadSettings,
   withLock,
   writeAtomically,
 } from "@packages/settings"
@@ -162,6 +164,8 @@ export async function extInit(data: string, run: Run, confirm: Confirm): Promise
   } catch (error) {
     const refused = made && removeScratch(root, dirname(root))
     if (refused) console.error(`ext init: ${refused}`)
+    // the clone is gone with the root, so the line names the repository that holds the file
+    if (made && error instanceof Unread) throw new Error(error.message.replace(dir, slug))
     throw error
   }
   if (made) unlinkSync(join(root, MARKER))
@@ -212,6 +216,8 @@ export async function extAdd(
   confirm: Confirm,
 ): Promise<string[]> {
   const { login, slug } = addSlug(data, name, named)
+  const unread = unreadSettings(data)
+  if (unread) throw unread
   const lines: string[] = []
   const url = await privateRepo(run, slug, lines, confirm, "ext add")
   const dir = scopeDir(data, name)

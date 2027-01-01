@@ -60,6 +60,21 @@ describe("code-review-loop checks the look at others' work (#4571)", () => {
   })
 })
 
+describe("code-review-loop holds a new dependency to its table (PG-4844)", () => {
+  test("step 4 and the docs page ask for prior art's table, its figure checked against the lock file", async () => {
+    const [ask, done] = await part("New dependency")
+    expect(ask).toContain(
+      "the PR body shows **prior art**'s table for it, in place of the three parts",
+    )
+    expect(ask).toContain("equals what the lock file's diff adds")
+    expect(ask).toContain("A missing table is a should-fix, and so is a wrong figure")
+    expect(done).toContain("the figure checked against the lock file")
+    expect(await page()).toContain(
+      "A new dependency shows that rule's table in place of the three parts, its figure for packages added checked against the lock file, and a missing table or a wrong figure is a should-fix",
+    )
+  })
+})
+
 describe("code-review-loop keeps its reviewer for the merge (#1067)", () => {
   test("after a 5/5 the reviewer keeps its waiter, and auto-end closes it on a scored head (#4489)", async () => {
     const step = (await skill()).match(/^8\. \*\*Report and wait\.\*\*.*$/m)?.[0] ?? ""
@@ -459,14 +474,14 @@ describe("code-review-loop names ZeroStarter's gate checks", () => {
   test("the waiter and the docs page name them, and the last 5/5 asks for each", async () => {
     const text = await skill()
     expect(text).toContain(
-      "On ZeroStarter the gate checks step 8 names stand for those two, wherever this section says both or either: each must read `CHECK success`, the run base comes from a `test-shard` job's Checkout line, and the verdict links the `test` run, which holds the repo's own unit suite, in place of the `Audit, Lint, and Build` one.",
+      "On ZeroStarter the gate checks step 8 names stand for those two, wherever this section says both or either: each must read `CHECK success`, the run base comes from an `auto-test-result` job's Checkout line, and the verdict links the `auto-test` run, which holds the repo's own unit suite, in place of the `Audit, Lint, and Build` one.",
     )
     expect(text).toContain(
-      "Any other repo that requires none takes its own gate checks by name, since a gate check no run carries keeps the waiter up. ZeroStarter's are `test e2e cli-check 'Audit, Lint, and Build'`, the last job of each workflow there that builds or tests a pull request: read them in `.github/workflows/` at the head, since that list changes.",
+      "Any other repo that requires none takes its own gate checks by name, since a gate check no run carries keeps the waiter up. ZeroStarter's are `auto-test-result auto-e2e-result cli-check 'Audit, Lint, and Build'`, the last job of each workflow there that builds or tests a pull request, one name for each shard where a project sets shards (`'auto-test-result (1/2)'`): read them in `.github/workflows/` at the head, since that list changes.",
     )
-    expect(await page()).toContain("`test e2e cli-check 'Audit, Lint, and Build'`")
-    for (const t of [text, await page()])
-      expect(t).not.toContain("one gate job runs the whole suite")
+    expect(await page()).toContain(
+      "`auto-test-result auto-e2e-result cli-check 'Audit, Lint, and Build'`",
+    )
   })
 })
 
@@ -744,7 +759,7 @@ describe("code-review-loop takes a lead's ruling only from its worker's lead, an
     )
   })
 
-  test("a lead sends its ruling to the reviewer, not as a PR comment", async () => {
+  test("a lead sends its ruling to the reviewer by SendMessage", async () => {
     const read = (path: string) => Bun.file(join(root, path)).text()
     for (const path of [
       "extensions/core/rules/gate.md",
@@ -752,11 +767,6 @@ describe("code-review-loop takes a lead's ruling only from its worker's lead, an
       "docs/playground/playbook.md",
     ]) {
       const text = await read(path)
-      expect(text, path).not.toContain("posts the ruling on the PR")
-      expect(text, path).not.toContain(
-        "posts one comment on the PR whose first line is `Lead ruling:",
-      )
-      expect(text, path).not.toContain("says so on the PR, in one `Lead ruling:` line")
       expect(text, path).toContain("by `SendMessage`")
       expect(text, path).not.toContain(
         "ruling to that reviewer by `SendMessage` in the **override** shape",

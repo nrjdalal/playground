@@ -1,7 +1,7 @@
 ## What it does
 
 `playbook` holds the operating rules of Playground's factory, the Claude Code sessions herdr runs on the owner's behalf: who does what, who reports to whom, how sessions start and end, how the leads keep watch,
-and the standing rules (ask, ci, classified, clock, close, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, minimal, override, polling, prior art, public, release, roster, rounds, signal, skillify, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
+and the standing rules (ask, ci, classified, clock, close, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, minimal, now, override, polling, prior art, public, release, roster, rounds, signal, skillify, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
 It lives in the repo rather than in one session's memory, so every session loads the same rules.
 
 ## When to reach for it
@@ -40,13 +40,13 @@ A rule that belongs to one login alone lives in that login extension's own `rule
 The lifecycle, dispatch and sweep are in `LIFECYCLE.md`, `DISPATCH.md` and `SWEEP.md`, each read when its moment comes.
 `LIFECYCLE.md` also holds the main checkout's restore, which the ops-restore job runs with no hook, since with the checkout gone every guard refuses a factory session's Bash.
 With the job stopped or off, Restore now on its row in Settings > Jobs runs the same steps from the Dashboard's server, the owner's one GUI action.
-The same job puts back a tracked file modified in place in the main checkout, which no session may restore, once two looks in a row find it changed: the changed copy goes to the trash, HEAD's copy comes back, and one line in its log names both.
+The same job puts back a tracked file modified, or of another type (a file turned into a link or a link into a file), in the main checkout, which no session may restore, once two looks in a row find it changed: the changed copy goes to the trash, HEAD's copy comes back, and one line in its log names both.
 At every session start, resume and compaction the `rules` hook puts each rule file's glance in front of the session, its slots filled with this machine's settings (`playground rules <name>` prints one whole), and after a compaction a second hook tells it to load the skill again, so the rules arrive even when the skill was dropped.
 A test holds `SKILL.md` under 14,000 characters and its pointer to the rules folder; another holds the rule list above to the files in `extensions/core/rules/`.
 
 ## The shape
 
-The dispatcher keeps the owner's conversation and the Inbox, and routes each task by role: a new ask goes from the dispatcher to the Planner, which researches it, orders it and writes the plan, and stays free for the next ask, since its research goes to read-only research workers;
+The dispatcher keeps the owner's conversation and the Inbox, and routes each task by role: a result the owner asks for is done at once with what exists, and any feature it wants, like every other new ask, goes from the dispatcher to the Planner, which researches it, orders it and writes the plan, and stays free for the next ask, since its research goes to read-only research workers;
 then to the Builder, whose workers build, review and merge it; then to Ops, which ships it, rolls the dashboard and watches the machine.
 The Optimizer runs retros over everything the factory did and routes each lesson to the dispatcher as a fix, parking later ideas in its icebox, and never builds.
 The Assistant runs the owner's personal errands and the dispatcher's tracker, and reports to the dispatcher.
@@ -59,7 +59,7 @@ While a card on a PR's merge is open, its lead has Ops list the PR in the held l
 A PR whose merge waits for another PR or for a ship goes on the held list when its draft opens, and comes off when its turn comes, since a green draft at 5/5 merges on its own.
 Each manager is found by what it does, its kind (the builder, ops, the planner and the optimizer), not by a fixed name, so a manager started again under a new name gets its reports, its alerts and the Dashboard's place for it at once:
 `roster.ts who builder` prints whoever holds the builder's seat, and every script, hook and Dashboard read that looks for a manager follows the same rule, falling back to today's names.
-Four routes skip the planner, which hears after: two fast lanes (a live break or a tiny fix the owner points at, straight to the Builder; a machine or ops incident, straight to Ops), a backlog fix a free slot takes, and a task the owner calls priority.
+Beside a result the owner wants at once, four routes skip the planner, which hears after: two fast lanes (a live break or a tiny fix the owner points at, straight to the Builder; a machine or ops incident, straight to Ops), a backlog fix a free slot takes, and a task the owner calls priority.
 An org's work skips it too and stays outside the planner's lanes.
 An issue goes in the repo where its work lives: this repo for the factory's own, an org's extension repo for that org's, and a person's login extension for their own tools ([ADR 0016](../../.agents/adr/0016-playground-is-generic-with-a-small-core.md)).
 As it routes an ask, the dispatcher routes it to a thread of its own, so the Dashboard can show his chat grouped by what he asked: a message that opens with a thread's marker, `[thread:<id>]`, routes there as it is read, so the dispatcher opens each reply and update about that ask with the same marker and asks a peer to open its report with it,
@@ -110,7 +110,9 @@ A worktree there goes by `git worktree remove`, its branch kept, only when its P
 To keep a clean one past its session, name its path in a live roster row's task or report; a path in roster text keeps no Playground worktree, which goes by its PR as above.
 It also moves to the trash each folder and each loose `<id>-*` file in the data folder's `scratch/`, and each folder in its `scratchpad/` but `archive/`, whose session is gone, with no live session, no roster row naming it that has not ended and no ended row closed under 7 days ago, whatever its end reason, since a resume can still bring it back.
 A `scratch/` entry moves whole past the 5,000-file tripwire and the 2 GB cap, a `scratchpad/` folder past the tripwire alone, each restorable with `playground rm --restore`.
-While a closed session's scratchpad is kept, its clones lose their `node_modules` and `web/next/.next`, which an install or a build rebuilds, and keep their source.
+An entry that a process still uses stays, and when the process list cannot be read, they all stay and Ops gets one line with the count.
+When the list of live sessions cannot be read, they all stay for that night too, and Ops gets one line.
+While a closed session's scratchpad is kept, its clones lose their `node_modules` and `web/next/.next`, which an install or a build rebuilds, and keep their source; a clone that a process still uses keeps both, and so does every clone while the process list cannot be read.
 Each skill snapshot in the data folder's `orgs/` goes to the trash too, 7 days after a session last started on it or was sent to it after a compaction, restorable the same way: oldest first, at most 3 a minute, and what a 10-minute wait does not reach the next night.
 One a running session loads or the marketplace names stays, and all stay on a night it cannot read the running processes or the marketplace file.
 An unmerged branch that is not useful (a copy by its name, such as `pg435-backup` or `test-54`, one whose issue is closed or whose newest commit says it was superseded, or one at a deleted or merged branch's head) goes into one git bundle in the trash, kept as long as the trash and never pushed, then is deleted; the log names the bundle and the `git fetch` that brings a branch back.
@@ -144,6 +146,7 @@ In herdr, sessions that work together share a workspace, each in a pane of its o
 A session ends when the one it reports to closes its pane, never the others.
 A finished worker, reviewer or tester also ends by itself: right after its PR merges, and from a check every 5 minutes, while one with work left unsaved stays open and its lead gets a `Not ended` line saying why (the third time for one reason as a fault), unless that work sits in one of Playground's own worktrees whose PR has merged or closed, which the cleanup moves to the trash.
 Each end also moves the session's own leftovers to the trash: its scratch and scratchpad folders, its own settings files and its temp folders, so no session spends time cleaning up after itself.
+A scratch folder that a process still uses, such as a checker that reads its brief there, is tried again every 5 minutes, and its lead gets a line once it has moved, or when it is still in use after a day.
 A report a worker leaves in its own scratchpad goes with it, so its manager moves each finished report into its own scratchpad before the close.
 A worker whose last PR closed unmerged stays open too, and its lead gets a `Kept` line to reassign or end it.
 Sessions already running move at their next restart, so nothing is closed just to re-arrange it.
@@ -225,11 +228,14 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - No session waits on a prompt for a delete Claude Code stops on: an `rm` or `rmdir` whose target has two or more parts that start with an unguarded variable, or a name directly in `/`, is turned back with a fix (the `no-prompt-stop` hook), and the session runs it again as a literal path (`playground rm <literal path>` for anything outside its worktree and scratchpad),
   an `rmdir` with each variable guarded too,
   or in its own scratchpad.
+- No session waits on a prompt for a shell form Claude Code cannot read and we have measured, such as a zsh parameter flag: the same hook turns the command back at once with the plain way to write it, and has a delete go to the session's manager in words.
+- A permission prompt in the dispatcher's session is denied the moment it opens, with how to go on, and a delete goes to you in words; a plan still waits for you, and a question comes to you through the Inbox.
 - No session spends a turn sleeping and then reading status: the `no-sleep-poll` hook turns it back and names the wait to use.
 - A manager starts no hidden helper: its settings deny it the Agent and Workflow tools, so every build, read or research it hands off shows as a worker in the sidebar.
 - A heavy run in a worktree (an install, a `node_modules` copy, a build, a type check or the whole test suite) waits for a free run slot, so the machine runs a few at a time: the `no-unslotted-run` hook refuses one typed without `run-slot.sh`, naming the form to use.
   A docker image build waits too, from any folder, one at a time in a builder capped at half the Docker VM's memory, so a build that grows too big fails alone and the live dashboard's database keeps running.
-- No factory session starts unless the machine has room: `scripts/spawn.sh` refuses while the load is at or over the core count (2.2 times it for a small start, `gates.smallLoadMult`), while memory pressure is critical or free memory is under 8%, for a new worker (a `--reads-only` one aside) while no run slot can take a run and other runs wait for one,
+- No factory session starts unless the machine has room: `scripts/spawn.sh` refuses while the load is at or over the core count (2.2 times it for a small start, `gates.smallLoadMult`) and the CPU has no room either, as `SPAWN.md`'s load gate says,
+  while memory pressure is critical or free memory is under 8%, for a new worker (a `--reads-only` one aside) while no run slot can take a run and other runs wait for one,
   or while the model's usage window is near its cap, naming what it read,
   and when a live session already holds the name, so a respawned session starts only once the old one has closed,
   and the `no-raw-spawn` hook refuses a session not started through it.
@@ -277,6 +283,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - Every session runs on `models.default` (Opus) unless it was started on GLM, on the local model, as a worker of a `Class: sonnet` or `haiku` brief, or with spawn.sh's `--model` naming another of `models.claude`, and every subagent it starts for work runs on Sonnet unless its call names a model,
   from the factory settings' `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` (the owner approved #i492, 17 Oct; on GLM the alias maps to GLM), so a brief or subagent call that needs Opus names `model: opus`.
   A Claude start or resume sets `ANTHROPIC_DEFAULT_SONNET_MODEL` to the first `claude-sonnet-` id in `models.claude`, so the alias reads as that model.
+  A Claude start or resume of a dispatcher also sets `CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=15000`, so a message waits 15 seconds for a foreground command, which then goes on in the background, and not the 10 minutes a call can ask for.
   The same settings' `CLAUDE_CODE_SUBAGENT_EFFORT=high` starts a subagent that names no effort of its own at high; forks, forked skills and teammates are outside its reach.
   The owner picks another model for a dispatcher, the Assistant or the hosted session in the menu left of Send in its Dashboard composer.
 - A suggestion, from anyone, is tested before a session acts on it or repeats it, and a decision that claims no change for this machine or the owner's setup cites the command and output that measured it.

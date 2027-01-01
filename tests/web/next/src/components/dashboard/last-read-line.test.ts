@@ -8,6 +8,7 @@ import { WaitlistDataTable } from "../../../../../../web/next/src/app/(console)/
 import { PlanView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/plan/components/plan-view"
 import { PreviewsView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/previews/components/previews-view"
 import { UsageView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/usage/components/usage-view"
+import { VaultView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/vault/components/vault-view"
 import { Sandbox } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/whatsapp/components/sandbox"
 import { WhatsappView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/whatsapp/components/whatsapp-view"
 import { SessionsDataTable } from "../../../../../../web/next/src/app/(protected)/dashboard/sessions/components/data-table"
@@ -24,7 +25,6 @@ import { Harness } from "../../../../../../web/next/src/components/settings/harn
 import { Jobs } from "../../../../../../web/next/src/components/settings/jobs"
 import { MacChecks } from "../../../../../../web/next/src/components/settings/mac-checks"
 import { Privacy } from "../../../../../../web/next/src/components/settings/privacy"
-import { Remote } from "../../../../../../web/next/src/components/settings/remote"
 import { Templates } from "../../../../../../web/next/src/components/settings/templates"
 import { Account } from "../../../../../../web/next/src/components/yard/account"
 import { Approve } from "../../../../../../web/next/src/components/yard/approve"
@@ -39,6 +39,7 @@ import {
 } from "../../../../../../web/next/src/lib/extensions"
 import { ALPHA_QUERY_KEY, HARNESSES_QUERY_KEY } from "../../../../../../web/next/src/lib/harness"
 import { JOBS_QUERY_KEY } from "../../../../../../web/next/src/lib/jobs"
+import { LOCKED_COPY_KEY } from "../../../../../../web/next/src/lib/locked-copy"
 import { LIVE_CHECKS_QUERY_KEY } from "../../../../../../web/next/src/lib/onboard"
 import { PLAN_QUERY_KEY } from "../../../../../../web/next/src/lib/plan"
 import { PREVIEWS_QUERY_KEY } from "../../../../../../web/next/src/lib/previews"
@@ -48,6 +49,7 @@ import { REPORT_QUERY_KEY } from "../../../../../../web/next/src/lib/report"
 import { TEMPLATE_SETTING_QUERY_KEY } from "../../../../../../web/next/src/lib/templates"
 import { THREADS_QUERY_KEY } from "../../../../../../web/next/src/lib/threads"
 import { USAGE_QUERY_KEY } from "../../../../../../web/next/src/lib/usage"
+import { VAULT_KEY } from "../../../../../../web/next/src/lib/vault"
 import { WHATSAPP_KEYS, whatsappQueryKey } from "../../../../../../web/next/src/lib/whatsapp"
 import { WHATSAPP_QUERY_KEY } from "../../../../../../web/next/src/lib/whatsapp-chat"
 import { SANDBOX_QUERY_KEY } from "../../../../../../web/next/src/lib/whatsapp-sandbox"
@@ -152,7 +154,7 @@ const message = {
   text: "one odd message",
 }
 const messages: [Key, unknown] = [messagesKey("c1"), [message]]
-const channel = { props: { id: "c1", role: "owner", shell: "yard" }, view: ChannelView }
+const channel = { props: { id: "c1", role: "owner" }, view: ChannelView }
 const request = {
   createdAt: "2026-10-06T12:00:00.000Z",
   expiresAt: null,
@@ -174,6 +176,24 @@ const table = (name: string, key: string, sort: string, view: unknown): Page => 
   ],
   view,
 })
+
+const key = {
+  account: "taylor",
+  changedAt: "2026-12-31T10:00:00Z",
+  folder: "Shared",
+  kind: "key",
+  login: "",
+  name: "One odd key",
+  notes: "",
+  service: "playground-one-odd-key",
+  values: [{ label: "Key", service: "playground-one-odd-key" }],
+  website: "",
+}
+const vault: [Key, unknown] = [VAULT_KEY, { items: [key], off: null }]
+const backup: [Key, unknown] = [
+  LOCKED_COPY_KEY,
+  { computer: "made-up", copy: null, off: null, stays: [], travels: [] },
+]
 
 const PAGES: Page[] = [
   table("the console's Activity", "console-activity", "createdAt", ActivityDataTable),
@@ -292,12 +312,6 @@ const PAGES: Page[] = [
     view: Privacy,
   },
   {
-    holds: "No browser key paired",
-    name: "Settings > Remote",
-    reads: [[["remote"], { audit: [], key: null, pending: null }]],
-    view: Remote,
-  },
-  {
     holds: "Night shift",
     name: "Settings > Templates",
     reads: [
@@ -358,6 +372,13 @@ const PAGES: Page[] = [
       ],
     ],
     view: UsageView,
+  },
+  { holds: "One odd key", name: "Vault", reads: [vault, backup], view: VaultView },
+  {
+    holds: "Not backed up yet",
+    name: "Vault, its backup",
+    reads: [backup, vault],
+    view: VaultView,
   },
   {
     holds: "Live, read-only",
@@ -434,6 +455,21 @@ const PAGES: Page[] = [
     view: ThreadView,
   },
 ]
+
+test("a session whose pull request is late spins in its Pull requests pane, and never reads as none or as refused (PG-4760)", () => {
+  const late = { late: true, reason: "GitHub has not answered yet", setup: false }
+  const agents = [{ pr: null, pullProblem: late, sessionId: worker.sessionId }]
+  const page = {
+    holds: "",
+    props: { worker },
+    reads: [[AGENTS_QUERY_KEY, { agents, sockets: {}, workQueue: null }]],
+    view: PullRequests,
+  } as Omit<Page, "name">
+  const drawn = draw(page, "good")
+  expect(drawn).toContain("animate-spin")
+  expect(drawn).not.toContain("GitHub")
+  expect(drawn).not.toContain("No pull request")
+})
 
 // The page with every read landed but the first, whose last try ended as told: it landed, it failed after one that landed, or it has never landed.
 const draw = (page: Omit<Page, "name">, first: "failed" | "good" | "never", state: object = {}) =>

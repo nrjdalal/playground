@@ -1,11 +1,14 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test"
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { utimes } from "node:fs/promises"
@@ -45,7 +48,7 @@ const factoryConfig = (agents: Agent[]): string => {
   return dir
 }
 
-const run = async (config: string, args: string[], readback?: Agent[]) => {
+const run = async (config: string, args: string[], readback?: Agent[], env = {}) => {
   // A read-back seed file holds the row the set reads back, so a prs-= the write-back just cleared still reads set in the read-back, which the read-back check refuses, so the check has a row that drives it. The preload is a .ts module, since a preload is never a .json file Bun can import.
   const seed = readback ? join(scratch, `readback-${++dirs}.seed.json`) : undefined
   if (seed) writeFileSync(seed, JSON.stringify({ agents: readback }))
@@ -58,6 +61,7 @@ const run = async (config: string, args: string[], readback?: Agent[]) => {
       PLAYGROUND_DATA_DIR: join(config, "playground"),
       PLAYGROUND_MERGE_QUEUE: join(config, "playground", "merge-queue.json"),
       ...(seed ? { ROSTER_READBACK_FILE: seed } : {}),
+      ...env,
     },
     stderr: "pipe",
     stdout: "pipe",
@@ -1885,11 +1889,88 @@ describe("holders", () => {
   })
 
   test("refuses a word that is no PR, and a second one", async () => {
-    for (const argv of [["holders", "abc"], ["holders", "7", "8"], ["holders"]]) {
+    for (const argv of [["holders", "abc"], ["holders", "7", scratch, "8"], ["holders"]]) {
       const r = await run(configWith(rows), argv)
       expect([r.code, r.out]).toEqual([2, ""])
       expect(r.err).toContain("holders takes one PR")
     }
+  })
+
+  // PG-4749: a reviewer moved a clone whose old PR no row named, while another one's builds still ran in it
+  test("a process that works in the clone holds it, also when no live row names its PR, until it ends", async () => {
+    const clone = realpathSync(mkdtempSync(join(scratch, "review-9-")))
+    const inner = join(clone, "web")
+    mkdirSync(inner)
+    const child = Bun.spawn(["sleep", "60"], { cwd: inner })
+    const config = configWith(rows)
+    const before = bytes(config)
+    try {
+      const used = await run(config, ["holders", "9", clone])
+      expect(used.code).toBe(0)
+      expect(used.out).toContain(
+        `${clone} is held by pid ${child.pid} (sleep 60) working in ${inner}`,
+      )
+      const short = clone.slice(0, -1)
+      mkdirSync(short)
+      const beside = await run(config, ["holders", "9", short])
+      expect([beside.code, beside.out]).toEqual([1, ""])
+      const link = join(scratch, "clone-link")
+      symlinkSync(clone, link)
+      expect((await run(config, ["holders", "9", link])).code).toBe(0)
+    } finally {
+      child.kill()
+      await child.exited
+    }
+    const free = await run(config, ["holders", "9", clone])
+    expect([free.code, free.out]).toEqual([1, ""])
+    // the words the review skill tells a reviewer to look for
+    expect(free.err).toContain("no live row holds")
+    expect(bytes(config)).toBe(before)
+  })
+
+  test("a clone's name is read whole, whatever the caller's locale", async () => {
+    const clone = join(realpathSync(scratch), "review-9-caf\u00e9\\\u{1fae9}")
+    mkdirSync(clone)
+    const child = Bun.spawn(["sleep", "60"], { cwd: clone })
+    const config = configWith(rows)
+    try {
+      const used = await run(config, ["holders", "9", clone], undefined, { LC_ALL: "C" })
+      expect([used.code, used.err]).toEqual([0, ""])
+      expect(used.out).toContain(`pid ${child.pid} (sleep 60) working in ${clone}`)
+    } finally {
+      child.kill()
+      await child.exited
+    }
+    expect((await run(config, ["holders", "9", clone], undefined, { LC_ALL: "C" })).code).toBe(1)
+  })
+
+  test("a list of processes that cannot be read exits 2, never 1, and is read only for a folder no row holds", async () => {
+    const clone = mkdtempSync(join(scratch, "review-9-"))
+    const bin = mkdtempSync(join(scratch, "bin-"))
+    for (const name of ["lsof", "ps"]) {
+      writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n")
+      chmodSync(join(bin, name), 0o755)
+    }
+    const config = configWith(rows)
+    const holders = (...words: string[]) => {
+      const r = Bun.spawnSync([process.execPath, script, "holders", ...words], {
+        env: {
+          ...process.env,
+          CLAUDE_CONFIG_DIR: config,
+          PATH: `${bin}:${process.env.PATH}`,
+          PLAYGROUND_DATA_DIR: join(config, "playground"),
+        },
+      })
+      return [r.exitCode, r.stdout.toString(), r.stderr.toString()] as const
+    }
+    const [code, out, err] = holders("9", clone)
+    expect([code, out]).toEqual([2, ""])
+    expect(err).toContain("processes' folders cannot be listed")
+    expect(holders("9")[0]).toBe(1)
+    // an unset variable in the call gives an empty word
+    for (const none of ["", `${clone}-gone`, join(bin, "ps")])
+      expect(holders("9", none)).toEqual([2, "", `roster.ts: no such folder "${none}"\n`])
+    expect(holders("5", clone).slice(0, 2)).toEqual([0, "q8r2tx-reviewer\n"])
   })
 })
 

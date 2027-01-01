@@ -119,7 +119,11 @@ export function checkoutRoot(from: string = import.meta.dir): string | null {
   }
 }
 
-// The branch a checkout is on, read once for currentSource: null on a detached HEAD or where git cannot say, undefined when the read gave up on its timeout, so a wedged git is not pinned into the cache.
+// Pure: the main checkout a checkout is a worktree of, by its path, since a lost .git takes git's own answer with it. Every session start runs its scripts: the live Dashboard's own checkout is a worktree, and spawn.sh refuses a start from a worktree's copy that differs from the main checkout's.
+export const mainCheckout = (root: string): string =>
+  /^(.+)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+$/.exec(root)?.[1] ?? root
+
+// The branch a checkout is on, read once for currentSource: null on a detached HEAD, undefined when the read failed, so a wedged git is not pinned into the cache.
 const branchRead = (root: string | null): string | null | undefined => {
   if (!root) return null
   const read = Bun.spawnSync(["git", "symbolic-ref", "--quiet", "--short", "HEAD"], {
@@ -129,8 +133,8 @@ const branchRead = (root: string | null): string | null | undefined => {
     // a wedged git must not hold a test or a request that reaches readsLive()
     timeout: 5_000,
   })
-  if (read.exitCode === null) return undefined
-  return read.exitCode === 0 ? read.stdout.toString().trim() || null : null
+  if (read.exitCode !== 0 && read.exitCode !== 1) return undefined
+  return read.stdout.toString().trim() || null
 }
 
 // The branch a checkout is on, null on a detached HEAD or where git cannot say.
@@ -140,7 +144,7 @@ export function branchOf(root: string | null): string | null {
 
 let checkout: { branch: string | null; root: string } | null = null
 
-// This process's source, from its own branch (read once; a read that gave up on its timeout answers as no branch but stays uncached, so the next call asks git again) and its environment as it is now (the API's entry loads .env before any dashboard code runs, and a test sets PLAYGROUND_LIVE_READS for the live paths it drives).
+// This process's source, from its own branch (read once; a read that failed answers as no branch but stays uncached, so the next call asks git again) and its environment as it is now (the API's entry loads .env before any dashboard code runs, and a test sets PLAYGROUND_LIVE_READS for the live paths it drives).
 export const currentSource = (): DashboardSource => {
   if (yes(process.env.PLAYGROUND_HOSTED)) return { kind: "hosted" }
   if (!checkout) {
@@ -154,6 +158,12 @@ export const currentSource = (): DashboardSource => {
 }
 
 export const readsLive = (): boolean => currentSource().kind === "live"
+
+// The source as this stack's own set-up proves it, which the guards on the agent sign-in ask.
+export const provenSource = (): DashboardSource => {
+  const source = currentSource()
+  return checkout ? source : { kind: "refused", reason: "this checkout is no proven fixture" }
+}
 
 // The scratch folder a fixture is written into: inside a worktree's own .turbo (ignored by git and Docker, beside the launcher's record), else the system's temp folder, one per clone, since the trash refuses a folder inside a main checkout. PLAYGROUND_FIXTURE_DIR lets a test keep it elsewhere, as DEV_RECORD does the record, relative to the checkout's root as PLAYGROUND_FIXTURE is, so the launcher and the API, which run from different folders, name the same one.
 export const fixtureDir = (
@@ -853,7 +863,7 @@ export function fixtureHerdrScreen(pane: string, dir = ensureFixture()): string 
 
 export type FixtureHerdrInput = { keys: string[] } | { prompt: string } | { text: string }
 
-// What a request types into a made-up pane. A prompt (agent.prompt) sends its text as a paste and its Enter, as herdr's bracketed paste does, refused while the pane draws a picker, as herdr refuses one into a blocked session; words fill the input box; Enter sends the box, and Enter or a number key answers a picker, whose rows the arrows and Space move over unseen. A message sent or a picker answered sets the pane working for `FIXTURE_TURN_MS`.
+// What a request types into a made-up pane. A prompt (agent.prompt) sends its text as a paste and its Enter, as herdr's bracketed paste does, refused while the pane draws a picker, as herdr refuses one into a blocked session; words fill the input box; Enter sends the box, and Enter or a number key answers a picker, whose rows the arrows and Space move over unseen. A message sent or a picker answered sets the pane working for `FIXTURE_TURN_MS`, but for a message the pane holds (its screen compacts or runs a command), which changes no state.
 export function fixtureHerdrInput(
   pane: string,
   input: FixtureHerdrInput,
@@ -871,8 +881,16 @@ export function fixtureHerdrInput(
     }
   }
   const send = (typed: string, pasted: boolean) => {
-    sent(session, typed, pasted, dir, now)
-    working()
+    const screen = state.screens[pane] ?? ""
+    // held as Claude Code holds it: in the box while it compacts, and above a box showing the queue hint while a command runs
+    if (screen.includes("Compacting conversation")) state.inputs[pane] = typed
+    else if (screen.includes("Running…")) {
+      state.screens[pane] = `${screen}\n❯ ${typed}`
+      state.inputs[pane] = "Press up to edit queued messages"
+    } else {
+      sent(session, typed, pasted, dir, now)
+      working()
+    }
   }
   const alias = "prompt" in input ? MODEL_COMMAND.exec(input.prompt)?.[1] : undefined
   if ("prompt" in input) {
@@ -895,8 +913,9 @@ export function fixtureHerdrInput(
         delete state.prompts[pane]
         working()
       } else if (key === "enter" && state.inputs[pane]) {
-        send(state.inputs[pane], false)
+        const typed = state.inputs[pane]
         delete state.inputs[pane]
+        send(typed, false)
       }
     }
   }

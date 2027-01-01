@@ -146,6 +146,23 @@ export const useDrafted = (to: string): boolean =>
     () => false,
   )
 
+// One session's draft, for the line that stands in its box's place: none on the server's first paint.
+export const useDraft = (to: string): Draft | null =>
+  useSyncExternalStore(
+    subscribe,
+    () => readDrafts()[to] ?? null,
+    () => null,
+  )
+
+// Pure: what that line says is kept of a draft, its words following a colon; nothing for no draft.
+export const keptLine = (draft: Draft | null): string => {
+  const count = draft?.attachments.length ?? 0
+  const files = count > 1 ? `${count} files` : count ? "file" : ""
+  if (draft?.text.trim())
+    return files ? `Your words and your ${files} are kept:` : "Your words are kept:"
+  return files ? `Your ${files} ${count > 1 ? "are" : "is"} kept.` : ""
+}
+
 // Pure: what the composer's box holds once it takes words handed to it (a failed message's Edit), after anything already typed, or null when it takes none: words for another session, or the very hand-off it took already, since React's development run of a new composer's effects twice would take one twice before it clears. A message of files alone hands back no words, so what is typed stays as it is. A card's Reply hands its ref alone, which goes before what is typed (withRef).
 export function takeHanded<Handed extends { ref?: number; text: string; to: string }>(
   typed: string,

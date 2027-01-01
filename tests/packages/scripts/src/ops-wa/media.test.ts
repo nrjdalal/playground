@@ -7,6 +7,7 @@ import { CARVE_OUTS } from "../../../../../packages/safe-delete/src"
 import {
   extensionOf,
   keep,
+  mediaAddress,
   mediaDir,
   modelPath,
   type Run,
@@ -171,6 +172,55 @@ describe("reading a voice note on this Mac", () => {
       )(note),
     ).toBeUndefined()
     expect(existsSync(`${note}.wav`)).toBe(false)
+  })
+})
+
+describe("a file's address (PG-4808)", () => {
+  const HOST = "https://media-abc1.cdn.whatsapp.net"
+  const withPart = (part: { password?: string; username?: string }) =>
+    Object.assign(new URL("https://mmg.whatsapp.net/x"), part).href
+  test("the path field goes on the address's own host, or on WhatsApp's first one", () => {
+    expect(mediaAddress({ directPath: "/v/t62/a?oh=1", url: `${HOST}/v/t62/b` })).toBe(
+      `${HOST}/v/t62/a?oh=1`,
+    )
+    expect(mediaAddress({ url: `${HOST}/v/t62/b` })).toBe(`${HOST}/v/t62/b`)
+    for (const url of [undefined, "", "https://web.example.com/b", "no address"])
+      expect(mediaAddress({ directPath: "/v/a", url })).toBe("https://mmg.whatsapp.net/v/a")
+    expect(mediaAddress({ url: "https://whatsapp.net/b" })).toBe("https://whatsapp.net/b")
+  })
+
+  test.each([
+    "http://127.0.0.1:4000/x",
+    "https://127.0.0.1/x",
+    "http://mmg.whatsapp.net/x",
+    "https://mmg.whatsapp.net:8080/x",
+    withPart({ username: "made" }),
+    withPart({ password: "up" }),
+    "https://whatsapp.net.example.com/x",
+    "https://examplewhatsapp.net/x",
+    "https://example.com/mmg.whatsapp.net",
+    "https://example.com\\.whatsapp.net/x",
+    "file:///mmg.whatsapp.net/x",
+  ])("%s is no address of a file", (url) => {
+    expect(mediaAddress({ url })).toBeUndefined()
+  })
+
+  test.each(["@example.com/x", ".example.com/x", ":8080/x", ":up@example.com/x", "x/y"])(
+    "the path field %s is not used: the address alone counts",
+    (directPath) => {
+      expect(mediaAddress({ directPath })).toBeUndefined()
+      expect(mediaAddress({ directPath, url: `${HOST}/b` })).toBe(`${HOST}/b`)
+    },
+  )
+
+  test("a path with two slashes, a backslash or a line break stays on the host", () => {
+    for (const directPath of ["//example.com/x", "/\\example.com/x", "/\n/example.com/x"])
+      expect(new URL(mediaAddress({ directPath })!).hostname).toBe("mmg.whatsapp.net")
+  })
+
+  test("no part and no word is no address", () => {
+    for (const part of [undefined, null, {}, { directPath: 5, url: {} }])
+      expect(mediaAddress(part)).toBeUndefined()
   })
 })
 

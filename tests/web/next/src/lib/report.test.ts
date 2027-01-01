@@ -19,6 +19,7 @@ const agent = (name: string, fields: Partial<Agent> = {}): Agent => ({
   name,
   parked: null,
   pr: null,
+  pullKey: "",
   pullProblem: null,
   report: null,
   role: "worker",

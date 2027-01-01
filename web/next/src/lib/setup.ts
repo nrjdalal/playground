@@ -58,9 +58,9 @@ export const rosterSetup = (path: string): Setup => ({
   title: "No agent roster yet",
 })
 
-// Pure: the line an empty Pull requests tab shows when its GitHub read failed, with the reason: the gh setup line only while gh is missing or logged out, since a spent budget or a refused query is not fixed by setting gh up; none while every read answered, so it never reads as none open.
+// Pure: the line an empty Pull requests tab shows when its GitHub read failed, with the reason: the gh setup line only while gh is missing or logged out, since a spent budget or a refused query is not fixed by setting gh up; none while every read answered or is only late, so it never reads as none open.
 export const pullsSetup = (problem: PullProblem | null): Setup | null => {
-  if (!problem) return null
+  if (!problem || problem.late) return null
   const reason = problem.reason.replace(/\.$/, "")
   return problem.setup
     ? { ...SETUP.github, description: `${SETUP.github.description} The read failed: ${reason}.` }

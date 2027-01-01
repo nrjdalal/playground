@@ -4,13 +4,20 @@ import {
   type Choices,
   choicesOf,
   CLOCKS_STOPPED_AT,
+  draftWord,
   orderInboxItems,
   picksOf,
   rankMoves,
   rowOfAnswer,
   ticksOf,
 } from "@packages/config/inbox"
-import { type QueryClient, skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  type QueryClient,
+  replaceEqualDeep,
+  skipToken,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 
 import { agentLabel } from "@/lib/agent-label"
 import { apiClient, readError, unwrap } from "@/lib/api/client"
@@ -221,6 +228,30 @@ export function useLanded({ id }: Pick<InboxItem, "id">) {
   return { isIn, land }
 }
 
+type InboxRead = Awaited<ReturnType<typeof fetchInbox>>
+
+// Pure: a read with each item that reads as it did kept as the object it was, so its card is not drawn again; matched by id, since React Query matches by place, where one new item moves every item after it.
+export function keepItems(held: InboxRead | undefined, read: InboxRead): InboxRead {
+  if (!held) return read
+  const was = new Map(
+    [...held.items, ...held.archived, ...held.snoozed].map((item) => [item.id, item]),
+  )
+  const keep = <T extends { id: string }>(before: T[], list: T[]) => {
+    const next = list.map((item) => replaceEqualDeep(was.get(item.id), item))
+    const same = next.length === before.length && next.every((item, at) => item === before[at])
+    return same ? before : next
+  }
+  const next: InboxRead = {
+    ...read,
+    archived: keep(held.archived, read.archived),
+    items: keep(held.items, read.items),
+    quiet: replaceEqualDeep(held.quiet, read.quiet),
+    snoozed: keep(held.snoozed, read.snoozed),
+  }
+  const keys = Object.keys(next) as (keyof InboxRead)[]
+  return keys.every((key) => next[key] === held[key]) ? held : next
+}
+
 // The inbox read's polling: every INBOX_REFRESH_MS when poll, and in a hidden tab too when background, which the tab's dot needs and a plain interval skips.
 export const inboxPolling = ({ background, poll }: { background: boolean; poll: boolean }) => ({
   queryFn: async ({ client }: { client: QueryClient }) => {
@@ -231,6 +262,8 @@ export const inboxPolling = ({ background, poll }: { background: boolean; poll: 
   queryKey: INBOX_QUERY_KEY,
   refetchInterval: poll ? INBOX_REFRESH_MS : (false as const),
   refetchIntervalInBackground: background,
+  structuralSharing: (held: unknown, read: unknown) =>
+    keepItems(held as InboxRead | undefined, read as InboxRead),
 })
 
 export const itemTag = (item: Pick<InboxItem, "ref">): string => `#i${item.ref}`
@@ -314,7 +347,7 @@ export const uploadsOn = (item: InboxItem): "Approve" | "Send" | null => {
   return item.kind === "decision" && item.preview.type === "slack" ? "Approve" : null
 }
 
-// Pure: whether an open draft offers Draft beside Send: a Slack draft, which Slack's MCP server saves as a draft, never a Linear comment, whose API creates none; the API's savesDraft decides the same (a test holds the two equal).
+// Pure: whether an open draft offers Draft beside Send: a Slack draft alone, which Slack's MCP server saves as a draft; the API's savesDraft decides the same (a test holds the two equal).
 export const canDraft = (item: InboxItem): boolean =>
   item.kind === "draft" && item.status === "open" && kindWord(item) === "Slack draft"
 
@@ -668,14 +701,11 @@ export function cardKey(
   return card.draftReady ? "send" : "hold"
 }
 
-// Pure: what Enter alone does in a card's comment box: where the card takes a Reply (never on the hosted build) it sends the words as Reply does, on an open decision or draft too, whose Send still carries them as the answer's note, and holds the key with nothing to send or on a repeat; null leaves it to the box, so Shift+Enter adds a line.
-export function noteKey(
-  key: CardKey,
-  card: { replies: boolean; text: string },
-): "hold" | "send" | null {
+// Pure: what Enter alone does in a card's comment box: it sends the words as Reply does, on an open decision or draft too, whose Send still carries them as the answer's note, and holds the key with nothing to send or on a repeat; null leaves it to the box, so Shift+Enter adds a line.
+export function noteKey(key: CardKey, text: string): "hold" | "send" | null {
   if (key.key !== "Enter" || key.shiftKey || key.altKey || key.metaKey || key.ctrlKey) return null
-  if (key.isComposing || key.keyCode === 229 || !card.replies) return null
-  return key.repeat || card.text.trim() === "" ? "hold" : "send"
+  if (key.isComposing || key.keyCode === 229) return null
+  return key.repeat || text.trim() === "" ? "hold" : "send"
 }
 
 // Pure: why a decision's Send is off, its hover and screen-reader words, until a row is picked.
@@ -740,11 +770,9 @@ export function inboxSummary(items: InboxItem[]): string | null {
   return parts.length ? parts.join(" · ") : null
 }
 
-// The word an item's band gives its kind: a decision by what Approve does, a draft as one, an update by its outcome.
+// The word an item's band gives its kind: a decision by what Approve does, a draft by what it is, an update by its outcome.
 export function kindWord(item: InboxItem): string {
-  if (item.kind === "draft") {
-    return httpsUrl(item.preview.link)?.hostname === "linear.app" ? "Linear comment" : "Slack draft"
-  }
+  if (item.kind === "draft") return draftWord(item.preview)
   if (item.kind === "update") {
     const word = item.preview.outcome
     return word.charAt(0).toUpperCase() + word.slice(1)
@@ -986,7 +1014,7 @@ const httpsUrl = (link?: string, protocols = ["https:"]): URL | null => {
   }
 }
 
-// Pure: where an item will land, given upfront, for its place line: a draft's thread as Open thread, a slack, ship or ticket decision's place by its link's name, or why there is none yet; null once its poster's ack links where it landed, which cardLink shows instead.
+// Pure: where an item will land, given upfront, for its place line: a draft's Slack or Linear thread as Open thread and any other draft's place as Open, a slack, ship or ticket decision's place by its link's name, or why there is none yet; null once its poster's ack links where it landed, which cardLink shows instead.
 export function upfrontLink(
   item: InboxItem,
 ): { href: string; label: string } | { reason: string } | null {
@@ -995,7 +1023,11 @@ export function upfrontLink(
   if (item.kind === "decision" && !(PLACED_TYPES as readonly string[]).includes(item.preview.type))
     return null
   const url = httpsUrl("link" in preview ? preview.link : undefined)
-  if (url) return { href: url.href, label: item.kind === "draft" ? "Open thread" : linkName(url) }
+  if (url && item.kind === "draft") {
+    const threaded = ["Linear comment", "Slack draft"].includes(draftWord(item.preview))
+    return { href: url.href, label: threaded ? "Open thread" : "Open" }
+  }
+  if (url) return { href: url.href, label: linkName(url) }
   return "noLink" in preview && preview.noLink ? { reason: preview.noLink } : null
 }
 

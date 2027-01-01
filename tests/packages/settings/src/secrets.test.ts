@@ -18,6 +18,9 @@ const MADE_UP: [string, string][] = [
   ["a Vercel token", ["vc", "i_", body(56)].join("")],
   ["a Yard token", ["ya", "rd_", body(32)].join("")],
   ["a Yard token", ["ya", "rd_relay_", body(32)].join("")],
+  ["an age key", ["AGE-SECRET", "-KEY-1", body(58).toUpperCase()].join("")],
+  ["an age key", ["AGE-SECRET", "-KEY-PQ-1", body(58).toUpperCase()].join("")],
+  ["an age key", ["age-secret", "-key-pq-1", body(58).toLowerCase()].join("")],
   ["an npm token", ["np", "m_", body(36)].join("")],
 ]
 

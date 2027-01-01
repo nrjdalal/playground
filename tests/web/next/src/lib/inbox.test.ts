@@ -45,6 +45,8 @@ import {
   kindWord,
   MOVED_PAUSE_MS,
   movedRows,
+  INBOX_QUERY_KEY,
+  inboxPolling,
   movedStep,
   needsYou,
   newLabel,
@@ -94,6 +96,15 @@ const {
   RiLoader4Line,
   RiSearchEyeLine,
 } = (await import(Bun.resolveSync("@remixicon/react", web))) as Record<string, unknown>
+
+const { QueryClient } = (await import(
+  Bun.resolveSync("@tanstack/react-query", join(import.meta.dir, "../../../../../web/next"))
+)) as {
+  QueryClient: new () => {
+    fetchQuery: (options: object) => Promise<unknown>
+    getQueryData: (key: unknown) => unknown
+  }
+}
 
 const item = (over: Partial<InboxItem> & Pick<InboxItem, "kind">): InboxItem =>
   ({
@@ -1188,10 +1199,20 @@ describe("a draft's thread", () => {
     "https://app.slack.com/client/T0000000000/C0MADEUP01/thread/C0MADEUP01-1700000000.000100"
   const LINEAR = "https://linear.app/acme/issue/MADEDUNE-2186/export-times-out"
 
-  test("its label comes from where its link points: a Linear comment, else a Slack draft", () => {
+  test("it is named by what it is, whose thread it is to aside", () => {
     expect(kindWord(draft(LINEAR))).toBe("Linear comment")
     expect(kindWord(draft(SLACK))).toBe("Slack draft")
-    expect(kindWord(draft())).toBe("Slack draft")
+    expect(kindWord(draft())).toBe("Draft")
+  })
+
+  test("a draft that opens no thread reads Open: a mail's, a WhatsApp text's and a plain one's", () => {
+    const WHATSAPP = "https://wa.me/15550100"
+    const MAIL = "https://mail.example.com/compose"
+    const to = (link: string, name: string) =>
+      upfrontLink(item({ kind: "draft", preview: { link, text: "hi", to: name } }))
+    expect(to(MAIL, "ada@example.com")).toEqual({ href: MAIL, label: "Open" })
+    expect(to(WHATSAPP, "Ada")).toEqual({ href: WHATSAPP, label: "Open" })
+    expect(to(MAIL, "Ada")).toEqual({ href: MAIL, label: "Open" })
   })
 
   test("its link opens the thread, https alone", () => {
@@ -1408,11 +1429,15 @@ describe("a draft saved in Slack", () => {
   test("is offered on a Slack draft alone, as the API decides it", () => {
     const previews = [
       { link: SLACK, text: "hi", to: "Merritt DM" },
-      { noLink: "a new DM", text: "hi", to: "Merritt DM" },
+      { noLink: "a new DM", text: "hi", to: "@Merritt" },
+      { noLink: "a new post", text: "hi", to: "#team" },
       { link: LINEAR, text: "hi", to: "MADEDUNE-1" },
+      { noLink: "a new mail", text: "hi", to: "ada@example.com" },
+      { link: "https://wa.me/15550100", text: "hi", to: "Ada" },
+      { noLink: "a new DM", text: "hi", to: "Merritt DM" },
     ]
     const shown = previews.map((preview) => canDraft(item({ kind: "draft", preview })))
-    expect(shown).toEqual([true, true, false])
+    expect(shown).toEqual([true, true, true, false, false, false, false])
     expect(shown).toEqual(previews.map(API_savesDraft))
     expect(canDraft(item({ kind: "decision" }))).toBe(false)
     expect(canDraft(item({ kind: "update" }))).toBe(false)
@@ -2138,23 +2163,19 @@ describe("Enter in a card's comment box", () => {
     shiftKey: false,
     target: "box" as const,
   }
-  const update = { replies: true, text: "please rebase first" }
+  const words = "please rebase first"
 
   test("sends the words as Reply does, on an update, an answered card and an open decision or draft alike", () => {
-    expect(noteKey(enter, update)).toBe("send")
+    expect(noteKey(enter, words)).toBe("send")
   })
 
   test("leaves Shift+Enter to the box, so it adds a line", () => {
-    expect(noteKey({ ...enter, shiftKey: true }, update)).toBeNull()
-  })
-
-  test("leaves Enter to the box on a card that draws no Reply (the hosted build), so it adds a line and sends nothing", () => {
-    expect(noteKey(enter, { ...update, replies: false })).toBeNull()
+    expect(noteKey({ ...enter, shiftKey: true }, words)).toBeNull()
   })
 
   test("holds the key with nothing to send, and on a repeat, so a held key sends once", () => {
-    expect(noteKey(enter, { ...update, text: "  " })).toBe("hold")
-    expect(noteKey({ ...enter, repeat: true }, update)).toBe("hold")
+    expect(noteKey(enter, "  ")).toBe("hold")
+    expect(noteKey({ ...enter, repeat: true }, words)).toBe("hold")
   })
 
   test("leaves Cmd, Ctrl or Alt+Enter, any other key and a key that composes text to the box", () => {
@@ -2166,7 +2187,7 @@ describe("Enter in a card's comment box", () => {
       { ...enter, isComposing: true },
       { ...enter, keyCode: 229 },
     ]) {
-      expect(noteKey(key, update)).toBeNull()
+      expect(noteKey(key, words)).toBeNull()
     }
   })
 })
@@ -2644,5 +2665,87 @@ describe("a card's fold and its place by a drop (PG-2737)", () => {
     )
     expect(dropWords(rows, a.id, a.id)).toBe("#i3 stays in its place")
     expect(dropWords(rows, a.id, null)).toBe("#i3 stays in its place")
+  })
+})
+
+describe("a card that reads as it did stays the object it was (PG-4734)", () => {
+  const [open, settled, put, late] = [1, 2, 3, 4].map((ref) => item({ kind: "decision", ref })) as [
+    InboxItem,
+    InboxItem,
+    InboxItem,
+    InboxItem,
+  ]
+  type Read = Record<"archived" | "items" | "snoozed", InboxItem[]> & {
+    count: number
+    quiet: string[]
+  }
+  const read = (over: Partial<Read> = {}): Read =>
+    structuredClone({
+      archived: [put],
+      count: 1,
+      items: [open, settled],
+      quiet: [],
+      snoozed: [late],
+      ...over,
+    })
+  // each read goes through the Inbox's own query, as the page's do
+  const reads = async (...lists: Read[]) => {
+    const client = new QueryClient()
+    const out = []
+    for (const list of lists) {
+      await client.fetchQuery({
+        ...inboxPolling({ background: false, poll: false }),
+        queryFn: () => list,
+      })
+      out.push(client.getQueryData(INBOX_QUERY_KEY))
+    }
+    return out as Read[]
+  }
+
+  test("when a card arrives first, leaves, or moves to another list", async () => {
+    const [first, arrived, left, moved, , woken] = await reads(
+      read(),
+      read({ items: [item({ kind: "update", ref: 9 }), open, settled] }),
+      read({ items: [settled] }),
+      read({ archived: [settled, put], items: [] }),
+      read(),
+      read({ items: [late, open, settled], snoozed: [] }),
+    )
+    expect(arrived!.items[1]).toBe(first!.items[0]!)
+    expect(arrived!.items[2]).toBe(first!.items[1]!)
+    expect(arrived!.archived).toBe(first!.archived)
+    expect(left!.items[0]).toBe(first!.items[1]!)
+    expect(moved!.archived[0]).toBe(first!.items[1]!)
+    expect(moved!.archived[1]).toBe(first!.archived[0]!)
+    expect(moved!.items).toEqual([])
+    expect(woken!.items[0]).toBe(first!.snoozed[0]!)
+  })
+
+  test("never shows old words: one that changes as it moves, or comes back after it was gone", async () => {
+    const [, moved, , back] = await reads(
+      read(),
+      read({ archived: [{ ...open, title: "Moved words" }, put], items: [settled] }),
+      read({ archived: [put], items: [settled] }),
+      read({ items: [{ ...open, title: "Words on its return" }, settled] }),
+    )
+    expect(moved!.archived[0]!.title).toBe("Moved words")
+    expect(back!.items[0]!.title).toBe("Words on its return")
+  })
+
+  test("the whole read too when nothing changed, and a changed card alone is new", async () => {
+    const [first, same, edited, quiet, counted] = await reads(
+      read(),
+      read(),
+      read({ items: [{ ...open, title: "New words" }, settled] }),
+      read({ items: [{ ...open, title: "New words" }, settled], quiet: [settled.id] }),
+      read({ count: 2, items: [{ ...open, title: "New words" }, settled] }),
+    )
+    expect(same).toBe(first!)
+    expect(edited!.items[0]!.title).toBe("New words")
+    expect(edited!.items[1]).toBe(first!.items[1]!)
+    expect(quiet!.quiet).toEqual([settled.id])
+    expect(quiet!.items).toBe(edited!.items)
+    expect(counted!.count).toBe(2)
+    expect(counted!.items).toBe(edited!.items)
   })
 })

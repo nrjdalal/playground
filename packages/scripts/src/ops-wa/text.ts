@@ -2,6 +2,10 @@ export type Part = Record<string, unknown> | undefined
 
 export const str = (value: unknown) => (typeof value === "string" && value ? value : undefined)
 
+// Pure: a message's id, which holds plain characters alone; any other is no id.
+export const plainId = (id: unknown) =>
+  /^[\w.-]{1,64}$/.test(str(id) ?? "") ? (id as string) : undefined
+
 // What the dispatcher hears of a file it does not read: its kind alone, never its content.
 export const MEDIA: Record<string, string> = {
   audioMessage: "a voice note",
@@ -35,6 +39,13 @@ export const unwrap = (message: Record<string, unknown>): Record<string, unknown
   return message
 }
 
+// Whether its sender lets a message be seen once alone, by any of its wraps.
+export const isOnce = (message: Record<string, unknown>): boolean =>
+  WRAPS.some((k) => {
+    const inner = (message[k] as { message?: Record<string, unknown> | null } | undefined)?.message
+    return !!inner && (k.startsWith("viewOnce") || isOnce(inner))
+  })
+
 export const textOf = (message: Record<string, unknown>): string | undefined => {
   if (typeof message.conversation === "string" && message.conversation) return message.conversation
   const extended = message.extendedTextMessage as { text?: unknown } | undefined
@@ -54,6 +65,16 @@ export const quoteOf = (part: Part) => {
   const inner = unwrap(quoted)
   return textOf(inner) ?? captionOf(inner) ?? mediaOf(inner)
 }
+
+// Pure: an outside person's words as one line of JSON in which none can form a tag, a line or a hidden character: every bracket a tag opens or closes with, and every control, format, separator and other invisible character, is written as its \u escape.
+export const dataJson = (entry: object | string): string =>
+  JSON.stringify(entry).replace(
+    /[[\]<>［］【】〔〕＜＞﹇﹈﹤﹥\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu,
+    (char) =>
+      [...Array(char.length).keys()]
+        .map((i) => `\\u${char.charCodeAt(i).toString(16).padStart(4, "0")}`)
+        .join(""),
+  )
 
 // WhatsApp's protocol message types for a delete and an edit
 export const REVOKE = 0

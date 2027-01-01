@@ -16,7 +16,7 @@ A stack that shows test data instead, a made-up machine for tests and screenshot
 
 `/dashboard` opens your chat with the dispatcher, the session you talk to (`sessions.names`' dispatcher, `dispatcher` by default, unless `PLAYGROUND_DISPATCHER` names another), with the box to message it.
 A second dispatcher runs only when you start one (`playground add --dispatcher`, or the plus on Alpha's row), beside the first on another model (the first's name plus `-2`, unless `PLAYGROUND_DISPATCHER_SECONDARY` names another), with a chat and a box of its own, opened from its row in the sidebar.
-The Assistant has a chat and a box of its own too, opened from its **Assistant** row under Orchestrators, whatever its session is named.
+The Assistant has a chat and a box of its own too, opened from its **Assistant** row under Orchestrators, whatever its session is named, and so does [every other agent](/docs/agents#open-an-agent).
 Each dispatcher's chat and its box are named by its label, such as Message Alpha; the model its newest reply ran shows in its sidebar row's tooltip.
 A menu directly left of the box's send button, such as **Opus · High**, shows the model and effort the dispatcher's newest reply ran with, and a pick types `/model` or `/effort` into it for you; the row shows the new one from its next reply.
 A model pick answers Claude Code's switch confirm for you when it shows one, and reads done once the session's status line names the new model; otherwise its message says what the session shows.
@@ -41,7 +41,11 @@ Drag the divider to resize the two halves; let go near the middle and it snaps t
 The halves open at the split you last left, after a reload too.
 On a phone the same bar sits at the bottom of the page, with the page itself as its first square and Menu, which opens the sidebar, as its last.
 
-A link to `/dashboard` that names another session (`?worker=`) opens that session's own view, read-only but for one with a box of its own (the Assistant's, the second dispatcher's or the hosted session's), and one that names a session that has ended opens your chat.
+A link to `/dashboard` that names another session (`?worker=`) opens that session's own view, with a box to message it, so you can write to Ops or any other agent while your dispatcher is stuck.
+What you type goes into that session's own terminal as if you typed it there; a session waiting on a prompt takes it once the prompt is answered.
+A session that takes no message says why in the box's place: it ended, it runs on another machine, or another live session has the same name.
+With `PLAYGROUND_DISPATCHER` set, only the dispatchers and the hosted session take a message, and one to any other agent fails and says so.
+When a session ends, a view you opened stays, with the words you had typed; a link to a session that ended before you opened it opens your chat.
 A link to something waiting on you (`#needs-you-<id>`) opens the view that holds it.
 
 ### Send a message
@@ -57,7 +61,9 @@ Every action in a message's footer is an icon button: hover it, or reach it with
 
 - **Copy** copies the message's words.
 - **Unsend** removes a message still waiting to go out, before it reaches the session.
-  A message the session holds, during a compaction or its own turn, shows one tick and no button: it reads Delivered once the session takes it, or Lost with **Retry** if it never does, or offers **Check it for me** when its transcript cannot show either way.
+  A message the session holds, during a compaction or its own turn, shows one tick and no button.
+  After 5 seconds it also says what it waits for, when the Dashboard knows: the session is running a command, with the time it started, or is compacting its memory.
+  It reads Delivered once the session takes it, or Lost with **Retry** if it never does, or offers **Check it for me** when its transcript cannot show either way.
 - **Undo** shows for 2 minutes after your newest message arrives: the session gets a line saying you unsent your previous message and to ignore it, and your message shows struck through with Unsent.
 - **Retry**, **Edit** and **Discard** show on a message that was not sent, with the reason, and **Check it for me** on one cut off while typing, which asks your dispatcher whether it arrived.
 
@@ -155,7 +161,6 @@ Click a group's label to close or open it: the sidebar keeps each group as you l
 Every group below your threads moves into any place: drag its label, or focus the label and press Space, the arrows and Space, or use Move up and Move down in its menu (a right click, or Shift+F10).
 This browser keeps the order for your account across reloads, and a new group joins at the end.
 
-- **Channels** and **Direct messages**: your Yard channels and DMs, above Orchestrators until you move them, each with its unread count, shown while this machine reaches Yard (`YARD_API_URL` set and a token from `playground yard login`, in [the playground command](/docs/cli#yard-playground-yard)) and the group has a row.
 - **Orchestrators**: the sessions that lead the others, each by its role (Builder, Ops, Planner, Optimizer, Assistant, Orchestrator), A to Z by title until you drag them into an order of your own.
   Drag a row, or focus it and press Space, the arrows and Space, or use Move up and Move down in its menu (a right click, a long press, or Shift+F10).
   Reset order to A to Z, in the Orchestrators label's own menu, brings the default back.
@@ -167,7 +172,7 @@ This browser keeps the order for your account across reloads, and a new group jo
 
 Before the model's logo at the end of the Claude dispatcher's row, the week and the 5-hour window of your Claude usage each show as an icon and a number, in the system icons' green, orange and red.
 Its hover draws a bar for each account: orange when the account will end over 90% used at this rate, and red when it will run out first.
-An account with no 5-hour window shows `none` for it, and is left out of the combined 5-hour figure.
+An account with no 5-hour window shows only its week, and with several accounts the 5-hour figure and its hover cover only the accounts that have the window.
 That usage is the first Claude account you added in [Settings](/docs/settings) that gives a reading, read with the token this computer's secret store (the Keychain on a Mac, on Linux a file only you can read) keeps for it; with none added, it is the account Claude Code itself is signed in with.
 With a GLM key added in [Settings](/docs/settings), its week and 5-hour window show the same way on the GLM dispatcher's row, or, while none runs on GLM, on the second dispatcher's row, led by the Z.ai mark, each hover naming GLM.
 When a usage window stops being reported, or GLM's have not been read for 10 minutes, its last reading stays, gray and dimmed, its hover saying it is stale, when it reset and when it was last seen.
@@ -182,7 +187,7 @@ Scripts lists the background jobs.
 A script's row shows its plain name over its status (Running, Waiting, Restarting, Failing or Down), when it runs and the model it calls when it calls one, such as `Script · Running · every 5 min`.
 A script that is Failing or Down shows in red, even while the group is collapsed.
 Restarting means an update just stopped the script to start it on newer code, and it reads Down if it is not back in 2 minutes.
-A Waiting script has nothing to read yet, such as Claude usage readings before you add a Claude account, and reads muted.
+A Waiting script has nothing to read yet, such as Claude usage readings before you add a Claude account, or gets no answer from another machine, as the reverse tunnel while that machine sleeps, and reads muted.
 Hover it for its job id, what it does, the reason and its last beat.
 What an extension's own job does comes from the description in that job's settings, and a job with no description there reads "No description in this job's settings".
 A script paused on purpose is not listed; the System page lists it under Paused.
@@ -233,23 +238,6 @@ Drag the timeline, under the controls and along the video's bottom, to move thro
 After a reload, Play resumes the last song where it stopped, Previous plays it from its start, and Next moves on into its mix.
 Click the volume button to mute, or hover it a moment to drag the volume up or down, which the player keeps.
 
-## From the hosted Yard
-
-Signed in to the hosted Yard as its owner, you land on `/dashboard` there, this machine's own Dashboard read from anywhere, the same pages with the same data.
-A Yard channel or DM opens there beside your sessions, as it does on this machine, and its unread counts update live; Yard's own pages keep a Dashboard item in their footer menu to come back.
-This machine dials out to Yard, so nothing here listens beyond this machine:
-it holds the connection while its Dashboard reads your own machine, `YARD_API_URL` is set and `playground yard login` has put a token made with its Relay switch on in this computer's secret store ([the playground command](/docs/cli#yard-playground-yard)); a token made with the switch off only reads, and holds no connection.
-Yard keeps nothing this machine sends, and only the owner reaches the page; anyone else gets the 404.
-The board refreshes every 5 seconds there, and the Inbox's Preview tab shows no preview.
-From a browser you paired under Settings' [Remote](/docs/settings#remote), you can send a message, its words alone, and answer an Inbox card, with its comment, Later and Done: each one is signed in that browser, and this machine runs it only once the signature checks out.
-A card this machine carries out itself (an extension accept, an extensions clone, an apps change, a permission grant, a guard setting, an own account change, a root step), a delete and a secret say "Answer it on your computer", and this machine refuses their answer, Later and Done from Yard, and a message that names one (`re #iN`).
-Reply, the read ticks, Retry, the shelf buttons, files and the mode and model menus wait for the machine too.
-A browser you have not paired, or whose pairing you revoked, says so on its first send.
-Until you pair one, the page changes nothing: "Read-only on Yard: send from your computer" stands in the message box's place, at the top of the Inbox and on Settings, which keeps only Remote there, and a message the page still held is dropped with that reason, never sent.
-While this machine sleeps or is offline, the page says "Your computer is offline since" and the time, with an Open Yard link to Yard's own pages, whose channels you can still read.
-When you come back to the tab, it checks again at once, and it says the machine is offline only once a second check agrees.
-After a drop, or a try Yard leaves unanswered for 30 seconds, this machine connects again on its own, and the API's log says each connect and each drop in a `[relay]` line.
-
 ## The System page
 
 `/dashboard/system`, opened by the system icons, shows a status table of every agent, then Next up (the work queued for the next free agent, fixes first, then what you asked for), then Needs you (what waits on your answer), then System (the room this machine has for more sessions), then Paused (the background jobs paused on purpose, when there are any).
@@ -291,10 +279,18 @@ Plan, Previews and Usage are parked until they are built again: they have no squ
   An HTML preview plays in a frame that runs no script and cannot reach the Dashboard.
   Agents put the files in `previews` in the Dashboard's data folder: PNG, GIF, WebP or HTML, with an optional caption in a `.txt` of the same name.
 - **Usage**: what your sessions spend, by agent, model, hour and merged pull request.
+- **Vault**: your logins, API keys and notes, as a password manager shows them.
+  One row holds an API key with its Production, Preview and Development values, each dots until **Show**, which hides it again after 30 seconds; **Copy** puts it on the clipboard without showing it.
+  **Edit** sets an item's name, folder, kind, website, username and notes; its value stays as it is.
+  A new folder takes in each item whose stored name holds the folder's name.
+  The line at the foot says how its backup stands, and opens it ([The locked copy of your secrets](/docs/backup#the-locked-copy-of-your-secrets)).
+  On a Mac, whose secrets sit in its Keychain, it has no list and no backup yet.
 - **WhatsApp**: your chat with Playground on WhatsApp, live and read-only, drawn as your phone draws it.
   On a computer it sits in a phone that stays in place, and on your phone it fills the page.
   It opens at the newest message, and only the messages scroll, but on a phone held on its side, where the page scrolls too.
   Playground's messages sit on the left and yours on the right, under each day, with their times, Edited and the reactions on them, and each of Playground's with two ticks once your phone has it; a poll shows each option's votes and your pick, a file its kind, name and size, and the pinned message sits at the top.
   It reads the chat again every 2 seconds while it is open, and sends nothing: answer from your phone.
+  It holds the last 24 hours, so after a quiet day it is empty and says so: write to Playground on WhatsApp, and your message shows here.
   Only your own browser reads it.
   Switch the app to **Sandbox** to see each kind of card Playground can send, and to reply, quote and vote on made-up ones: nothing there reaches your phone, your Inbox or an agent.
+  A message that answers no card, such as hello, gets one line back that says what to try.

@@ -188,6 +188,13 @@ var namedKinds = () => {
   ]);
 };
 var placedKindOfName = (name) => kindOfName(name) ?? namedKinds().get(name) ?? null;
+var DISPATCHER_SLOT_LABELS = ["Alpha", "Bravo"];
+var slotOfName = (name) => {
+  const kinds = namedKinds();
+  if (name.endsWith("-2") && kinds.get(name.slice(0, -2)) === "dispatcher")
+    return 2;
+  return kinds.get(name) === "dispatcher" ? 1 : null;
+};
 function roleOfName(name) {
   const kind = placedKindOfName(name);
   return kind ? FACTORY_ROLE_OF_KIND[kind] : "";
@@ -244,6 +251,7 @@ async function codexName(sessionId, environment = process.env) {
   } catch {}
   return name;
 }
+var nameOf = async (sessionId, environment) => await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
 async function rosterKind(name, environment = process.env) {
   const path = join2(dataDirOf(environment), "roster.json");
   try {
@@ -258,13 +266,30 @@ async function rosterRole(name, environment = process.env) {
   const kind = await rosterKind(name, environment);
   return kind ? FACTORY_ROLE_OF_KIND[kind] : "";
 }
+async function strayDispatcher(env, sessionId) {
+  try {
+    const name = await nameOf(String(sessionId), env);
+    const numbers = /(?:-\d+)+$/.exec(name)?.[0] ?? "";
+    if (numbers && numbers !== "-2") {
+      await loadNames(env);
+      const bases = [...numbers.matchAll(/-/g)].map((dash) => name.slice(0, dash.index - numbers.length));
+      if (!slotOfName(name) && bases.some(slotOfName))
+        return true;
+    }
+    const roster = await Bun.file(join2(dataDirOf(env), "roster.json")).json();
+    const slot = roster.agents.find((a) => a?.name === name)?.slot;
+    return Boolean(slot) && !DISPATCHER_SLOT_LABELS[Number(slot) - 1];
+  } catch {
+    return false;
+  }
+}
 async function sessionRole(environment, sessionId) {
   if (environment.PLAYGROUND_ROLE)
     return environment.PLAYGROUND_ROLE;
   if (typeof sessionId !== "string")
     return "";
   try {
-    const name = await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
+    const name = await nameOf(sessionId, environment);
     const role = name && await rosterRole(name, environment);
     if (role)
       return role;
@@ -1260,7 +1285,16 @@ function lex(src, known = {}) {
   }
 }
 function lexAll(src, known) {
-  const lx = { commands: [], i: 0, known, scope: 0, scopes: [-1], src, token: freshToken() };
+  const lx = {
+    braces: [],
+    commands: [],
+    i: 0,
+    known,
+    scope: 0,
+    scopes: [-1],
+    src,
+    token: freshToken()
+  };
   list(lx, 0, false);
   calledAgain(lx.commands, src);
   if (lx.commands.some((c) => c.words.some((w) => /^chpwd/.test(w.value))))
@@ -1269,7 +1303,7 @@ function lexAll(src, known) {
   braced(lx.commands);
   for (const c of casePatterns(lx.commands, true))
     c.casePattern = true;
-  return { commands: lx.commands, scopes: lx.scopes };
+  return { braces: lx.braces, commands: lx.commands, scopes: lx.scopes };
 }
 var BRACED = new Set([
   "elif",
@@ -1817,6 +1851,7 @@ function dollar(lx, plain = false) {
   }
   if (next === "{") {
     const end = balanced(src, lx.i + 1, "{", "}", plain);
+    lx.braces.push(src.slice(lx.i, end));
     const name = /^\$\{([A-Za-z_]\w*|\d+)(?::?\?[^}]*)?\}$/.exec(src.slice(lx.i, end))?.[1];
     readText(lx, src.slice(lx.i + 2, end - 1));
     lx.i = end;
@@ -4284,7 +4319,9 @@ function createCall(subject) {
   return CREATE.test(subject) || /save_issue|create_?issue|issues?_?create/i.test(subject);
 }
 async function check(raw, environment = process.env, now = new Date) {
-  const role = await sessionRole(environment, sessionOf(raw));
+  let role = await sessionRole(environment, sessionOf(raw));
+  if ((!role || role === "dispatcher") && await strayDispatcher(environment, sessionOf(raw)))
+    role = "lead";
   if (!role)
     return;
   try {

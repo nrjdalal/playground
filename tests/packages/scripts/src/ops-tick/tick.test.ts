@@ -35,6 +35,7 @@ import {
   cycle,
   flowBeat,
   GH_OFFLINE,
+  GH_OFFLINE_WAIT_MS,
   ghAuth,
   leadOf,
   nextDue,
@@ -46,6 +47,7 @@ import {
   TOKEN_INVALID,
   trashPurge,
 } from "../../../../../packages/scripts/src/ops-tick/tick"
+import type { Line } from "../../../../../scripts/ops/optimizer/auto_end"
 import { procDir, withProc } from "../../../../scripts/fixtures/proc"
 import { storeWith } from "../../../../scripts/hooks/render-set"
 import { OLD, OLD_AS_NAMES, SEEDED_NAMES } from "../../../../session-names"
@@ -155,6 +157,36 @@ describe("auto-end", () => {
     const held = fake(ops, at(13, 35))
     await autoEnd(async () => [refused])(held.ctx)
     expect(held.sent).toEqual([refused])
+  })
+
+  test("a carried move's line goes out as it is made, once, though the run throws after it (PG-4744)", async () => {
+    const ops = scratch()
+    const [moved, kept, ended] = ["removed /pad", "kept /pad-2", "Ended m4tqzr-reviewer"].map(
+      (text) => ({ text, to: "builder" }),
+    ) as [Line, Line, Line]
+    const stopped = fake(ops, at(13, 5))
+    let before: unknown
+    const run = autoEnd(async (_, say) => {
+      await say(moved)
+      await say(kept)
+      before = [...stopped.sent]
+      throw new Error("the run broke off")
+    })
+    await expect(run(stopped.ctx)).rejects.toThrow("the run broke off")
+    expect(before).toEqual([moved, kept])
+    // the next beat has the second move's line again beside a new one, and the one after says nothing new
+    const more = { text: "removed /pad-3", to: "builder" }
+    const beats = []
+    for (const minute of [10, 15]) {
+      const next = fake(ops, at(13, minute))
+      const ends = autoEnd(async (_, say) => {
+        for (const line of [kept, more]) await say(line)
+        return [kept, more, ended]
+      })
+      await ends(next.ctx)
+      beats.push(next.sent)
+    }
+    expect(beats).toEqual([[more, ended], []])
   })
 })
 
@@ -378,14 +410,18 @@ describe("run-slot hold", () => {
       `1760000000-${process.pid}-y8wqk2-worker`,
     ])
     hold(ops, "run-slot-2", "k3v9q2-worker", process.pid, now.getTime() - 10 * 60_000, [])
+    hold(ops, "run-slot-6", "m5rtv8-worker", process.pid, since, [])
     const { ctx, sent } = fake(ops, now)
     await runSlotHold(ctx)
-    expect(sent).toEqual([
-      {
-        text: `run-slot: g7wkr2-worker's run has held run-slot for 40 min while 1 waiter queues: bun run test:file tests/scripts/long.test.ts (pid ${process.pid}, since ${iso(since)})`,
+    expect(sent).toEqual(
+      [
+        ["g7wkr2-worker", "run-slot"],
+        ["m5rtv8-worker", "run-slot-6"],
+      ].map(([who, slot]) => ({
+        text: `run-slot: ${who}'s run has held ${slot} for 40 min while 1 waiter queues: bun run test:file tests/scripts/long.test.ts (pid ${process.pid}, since ${iso(since)})`,
         to: "ops",
-      },
-    ])
+      })),
+    )
   })
 
   test("a hold past 30 minutes with no live waiter queued tells ops nothing", async () => {
@@ -1372,8 +1408,8 @@ describe("a lead's stale sweep, in the tick", () => {
     utimesSync(file, when, when)
     return when
   }
-  const line = (when: Date) =>
-    `your sweep has not run since ${isoAt(when)}; re-create it by SESSIONS.md Keep the sweep running`
+  const line = (when: Date, whose = "your") =>
+    `${whose} sweep has not run since ${isoAt(when)}; re-create it by SESSIONS.md Keep the sweep running`
 
   test("46 minutes old tells the lead, 76 the dispatcher, later ticks no one, and a fresh write then a new gap tells the lead again", async () => {
     const ops = scratch()
@@ -1386,7 +1422,7 @@ describe("a lead's stale sweep, in the tick", () => {
     const later = new Date(now.getTime() + 30 * 60_000)
     const second = fake(ops, later, quiet)
     await beat("tick").run(second.ctx)
-    expect(second.sent).toEqual([{ text: line(when), to: "dispatcher" }])
+    expect(second.sent).toEqual([{ text: line(when, "builder's"), to: "dispatcher" }])
     const third = fake(ops, new Date(later.getTime() + 14 * 60_000), quiet)
     await beat("tick").run(third.ctx)
     expect(third.sent).toEqual([])
@@ -1399,6 +1435,20 @@ describe("a lead's stale sweep, in the tick", () => {
     const fourth = fake(ops, gap, quiet)
     await beat("tick").run(fourth.ctx)
     expect(fourth.sent).toEqual([{ text: line(fresh), to: BUILDER.name }])
+  })
+
+  test("PG-4726 the dispatcher's line names Ops when the late sweep is Ops', whose own line stays as it is", async () => {
+    const ops = scratch()
+    const OPS = { kind: "ops", name: "k3v9q2-ops", status: "working" }
+    rosterAt(ops, [OPS])
+    const now = at(13, 18)
+    const when = sweptAt(ops, OPS.name, now, 46)
+    const first = fake(ops, now, quiet)
+    await beat("tick").run(first.ctx)
+    expect(first.sent).toEqual([{ text: line(when), to: OPS.name }])
+    const later = fake(ops, new Date(now.getTime() + 30 * 60_000), quiet)
+    await beat("tick").run(later.ctx)
+    expect(later.sent).toEqual([{ text: line(when, "ops'"), to: "dispatcher" }])
   })
 
   test("Ops' stale sweep says nothing while its sweep hold stands, since Ops paused it on purpose", async () => {
@@ -3587,9 +3637,123 @@ describe("gh-auth", () => {
     const bare = scratch()
     await probe(bare, at(10, 0), HANGING, {}, DAY_AGO, ["curl"])
     expect(result(bare).reason).toBe(GH_HANGS)
+  })
+
+  // gh before 2.104.0 prints no Error line, so its text reads the same for a dropped network and a refused token
+  test("a gh that fails with no Error line names the network when GitHub gives no answer, before the token or the keyring (#4676)", async () => {
+    const cases: [string, string, Answers, string][] = [
+      ["token, refused", "keyring", { ...SEATED, curl: { code: 7 } }, GH_OFFLINE],
+      ["keyring, no answer", "default", { ...GREETER, curl: { code: 28 } }, GH_OFFLINE],
+      ["token, answers", "keyring", { ...SEATED, curl: { code: 0 } }, TOKEN_INVALID],
+      ["keyring, answers", "default", { ...GREETER, curl: { code: 0 } }, KEYRING_LOCKED],
+      ["token, exit 126", "keyring", { ...SEATED, curl: { code: 126 } }, TOKEN_INVALID],
+      ["token, exit 127", "keyring", { ...SEATED, curl: { code: 127 } }, TOKEN_INVALID],
+    ]
+    for (const [label, store, answers, reason] of cases) {
+      const ops = scratch()
+      const failed = await probe(ops, at(10, 0), failing(store), answers)
+      expect([label, result(ops).reason]).toEqual([label, reason])
+      expect(failed.runs.filter((argv) => argv[0] === "curl")).toHaveLength(1)
+    }
+    const bare = scratch()
+    await probe(bare, at(10, 0), failing("keyring"), SEATED, DAY_AGO, ["curl"])
+    expect(result(bare).reason).toBe(TOKEN_INVALID)
+  })
+
+  const OFFLINE = { ...SEATED, curl: { code: 7 } }
+  const ONLINE = { ...SEATED, curl: { code: 0 } }
+  const after = (ms: number) => new Date(at(10, 0).getTime() + ms)
+
+  test("an offline machine reads as down at once, and posts its one alert only once the wait is over (#4676)", async () => {
     const ops = scratch()
-    const failed = await probe(ops, at(10, 0), failing("keyring"), { loginctl: "[]" })
-    expect(failed.runs.filter((argv) => argv[0] === "curl")).toEqual([])
+    const first = await probe(ops, at(10, 0), failing("keyring"), OFFLINE)
+    expect(result(ops)).toMatchObject({ ok: false, reason: GH_OFFLINE })
+    expect(waiter(ops)).toEqual([`gh cannot read GitHub: ${GH_OFFLINE}`])
+    const before = await probe(ops, after(GH_OFFLINE_WAIT_MS - 60_000), failing("keyring"), OFFLINE)
+    expect([first.inputs, before.inputs]).toEqual([[], []])
+    const over = await probe(ops, after(GH_OFFLINE_WAIT_MS), failing("keyring"), OFFLINE)
+    expect(alertTitles(over.inputs)).toEqual([`gh cannot read GitHub: ${GH_OFFLINE}`])
+    const later = await probe(ops, after(GH_OFFLINE_WAIT_MS + 60_000), failing("keyring"), OFFLINE)
+    expect(later.inputs).toEqual([])
+    const back = await probe(ops, after(GH_OFFLINE_WAIT_MS + 120_000), PASSING, ONLINE)
+    expect(resolves(back.runs)).toHaveLength(1)
+  })
+
+  test("a network back inside the wait posts no alert, and the next drop starts a wait of its own (#4676)", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("keyring"), OFFLINE)
+    const back = await probe(ops, after(60_000), PASSING, ONLINE)
+    expect(resolves(back.runs)).toEqual([])
+    expect(result(ops)).toEqual({ at: after(60_000).toISOString(), ok: true })
+    // the drop is met on an hourly probe
+    const hour = 60 * 60_000
+    const again = await probe(ops, after(60_000 + hour), failing("keyring"), OFFLINE)
+    expect(again.inputs).toEqual([])
+  })
+
+  test("a token refused while the wait runs alerts at once, and a drop after it waits from its own start (#4676)", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("keyring"), OFFLINE)
+    const refused = await probe(ops, after(60_000), failing("keyring"), {
+      ...ONLINE,
+      "ask new": { code: 1, err: "down\n" },
+    }).catch((error: Error) => error)
+    expect(refused).toBeInstanceOf(Error)
+    const dropped = await probe(ops, after(GH_OFFLINE_WAIT_MS), failing("keyring"), OFFLINE)
+    expect(dropped.inputs).toEqual([])
+    const token = await probe(ops, after(GH_OFFLINE_WAIT_MS + 60_000), failing("keyring"), ONLINE)
+    expect(alertTitles(token.inputs)).toEqual([`gh cannot read GitHub: ${TOKEN_INVALID}`])
+  })
+
+  test("a machine that slept while offline waits from its wake (#4676)", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("keyring"), OFFLINE)
+    const wake = after(5 * GH_OFFLINE_WAIT_MS)
+    const past = (ms: number) => new Date(wake.getTime() + ms)
+    const woken = await probe(ops, past(60_000), failing("keyring"), OFFLINE, wake)
+    expect(woken.inputs).toEqual([])
+    const over = await probe(ops, past(GH_OFFLINE_WAIT_MS), failing("keyring"), OFFLINE, wake)
+    expect(alertTitles(over.inputs)).toHaveLength(1)
+  })
+
+  test("an offline machine with a locked keyring and no desktop starts gh once, then again once GitHub answers (#4676)", async () => {
+    const locked = { ...GREETER, curl: { code: 7 } }
+    const dial = `Get "https://api.github.com/": dial tcp: lookup api.github.com: no such host`
+    for (const body of [failing("default"), failingWith("default", dial), HANGING]) {
+      const ops = scratch()
+      const calls: number[] = []
+      for (const minute of [0, 1, 2])
+        calls.push((await probe(ops, at(10, minute), body, locked)).calls)
+      expect([body, calls]).toEqual([body, [1, 0, 0]])
+      expect(result(ops)).toMatchObject({
+        at: at(10, 2).toISOString(),
+        probed: at(10, 0).toISOString(),
+        reason: GH_OFFLINE,
+      })
+      const over = await probe(ops, after(GH_OFFLINE_WAIT_MS), body, locked)
+      expect([over.calls, alertTitles(over.inputs)]).toEqual([
+        0,
+        [`gh cannot read GitHub: ${GH_OFFLINE}`],
+      ])
+      const back = await probe(ops, after(GH_OFFLINE_WAIT_MS + 60_000), failing("default"), {
+        ...GREETER,
+        curl: { code: 0 },
+      })
+      expect([back.calls, result(ops).reason]).toEqual([1, KEYRING_LOCKED])
+    }
+  })
+
+  // gh reads api.github.com and the HEAD github.com, so the HEAD can fail alone, as with a curl that trusts no certificate (exit 60)
+  test("a HEAD that keeps failing holds back no gh that can read its login (#4676)", async () => {
+    const open = { ...GREETER, busctl: "v b false\n" }
+    for (const answers of [SEATED, open]) {
+      const ops = scratch()
+      const curl = { code: 60 }
+      await probe(ops, at(10, 0), failing("keyring"), { ...answers, curl })
+      expect(result(ops).reason).toBe(GH_OFFLINE)
+      expect((await probe(ops, at(10, 1), PASSING, { ...answers, curl })).calls).toBe(1)
+      expect(result(ops)).toEqual({ at: at(10, 1).toISOString(), ok: true })
+    }
   })
 })
 

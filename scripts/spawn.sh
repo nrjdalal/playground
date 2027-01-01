@@ -7,8 +7,9 @@ set -euo pipefail
 # its reading, each pass and refusal one JSON line in ~/.playground/ops/capacity.jsonl;
 # playbook's SPAWN.md, Capacity gate, holds each gate and its rule (gate_capacity below).
 # It also refuses a name a live session holds, since Claude Code would start the
-# new one under a generated name. Every launch is in bypass mode, and drops
-# inscope's own CLAUDE_CONFIG_DIR where inscope exports one.
+# new one under a generated name, and every mode but close and read from a copy
+# of itself that differs from the main checkout's. Every launch is in bypass
+# mode, and drops inscope's own CLAUDE_CONFIG_DIR where inscope exports one.
 #
 #   spawn.sh worker    <name> <brief> --title "<t>"    its own workspace, this checkout or --in's folder; reports to the manager that ran the start (a builder, ops, planner or orchestrator session, CLAUDE_PID's), else the builder (roster.ts who builder), or to --reports-to's session
 #   spawn.sh runner    <name> <brief>                  its own workspace, this checkout; reports to ops (roster.ts who ops)
@@ -16,7 +17,7 @@ set -euo pipefail
 #                      a column right of a herdr pane id (w1:p2), its spawner's own being $HERDR_PANE_ID
 #   spawn.sh column    <manager> <pane> <brief>        a manager's column names it once: a lead (sessions.names' builder, ops or planner, an <id>-builder, -ops or -planner, or a name the roster kinds) reports to the first dispatcher, and the first dispatcher (sessions.names' dispatcher or an <id>-dispatcher) is briefed by the session running spawn.sh
 #   spawn.sh probe     <name> <reports-to> <brief>     in herdr alone: its own workspace, this checkout, for a server with no pane to split beside
-#   spawn.sh manager   <dispatcher|second dispatcher|optimizer|builder|ops|planner|orchestrator> <brief>   its own workspace in the main checkout's .claude/worktrees/leads: the first dispatcher (sessions.names' dispatcher), which works with the owner and reports to no session; the second dispatcher (Inbox #i520), sessions.names' dispatcher with -2 or an <id>-dispatcher it records as slot=2, on --backend glm or --account <a second account>; the optimizer (optimizer, an <id>-optimizer, or a session the roster gives the optimizer kind) and the builder, ops and planner (playground <manager> starts each), leads; these report to the first dispatcher; an orchestrator, a session whose roster row holds a manager kind of kinds.ts (ROSTER_ROLE_OF_KIND) and reportsTo, set first with roster.ts set <name> kind=<kind> reportsTo=<session>, a lead reporting to that session
+#   spawn.sh manager   <dispatcher|second dispatcher|optimizer|builder|ops|planner|orchestrator> <brief>   its own workspace in the main checkout's .claude/worktrees/leads: the first dispatcher (sessions.names' dispatcher), which works with the owner and reports to no session; the second dispatcher (Inbox #i520), sessions.names' dispatcher with -2 or an <id>-dispatcher it records as slot=2, on --backend glm, --backend local or --account <a second account>; the optimizer (optimizer, an <id>-optimizer, or a session the roster gives the optimizer kind) and the builder, ops and planner (playground <manager> starts each), leads; these report to the first dispatcher; an orchestrator, a session whose roster row holds a manager kind of kinds.ts (ROSTER_ROLE_OF_KIND) and reportsTo, set first with roster.ts set <name> kind=<kind> reportsTo=<session>, a lead reporting to that session
 #   spawn.sh resume    <name> <dir> [session-id]        reopens a closed session: in herdr in the pane herdr kept under its label while that pane holds no agent, else in a workspace of its own; with no session id, the one its resume record holds, else that of the one transcript naming it in <dir>'s project folder, refusing when neither gives one; a <dir> in the Desktop folder resumes in the same tree under the code root, its transcript copied there when it has a session id; with no code root it resumes in the Desktop folder itself
 #   spawn.sh restore                                    resumes every herdr session whose resume record (~/.playground/resume) names it on the server PLAYGROUND_HERDR_SESSION names (playground by default) and whose roster row is not done, ended, parked or paused, read again once its resume finds the session gone so a session closed mid-run stays down, each through `spawn.sh resume` and its gate with the --account its start was given (none for an account usage.accounts no longer lists while it lists a Claude row, so the resume picks a held login), the --model it started with (a reviewer or tester takes models.checker), for a reviewer or tester --pr with the PRs its roster row serves, else the --pr its record names, and an --effort other than high; a live one is skipped, each record it passes over and each resume that fails is named with its reason, and one restore runs at a time; the first dispatcher's record runs first, then every other manager's, then the rest, a resume a gate's falling reading or focus holds prints as waiting (restore_waits), and a restore whose only misses wait exits 0, since a later restore brings them back
 #   spawn.sh close     <name> [session-id]              closes the herdr pane spawn.sh opened for <name>, by the label it set, on the server its resume record names; a session whose start stopped before its runtime pin closes too while its record stands and one pane carries its label, the pin written first; it refuses any other pane and your own, and ends its roster row just before the pane closes, putting its status back when herdr refuses the close, but leaves a parked row parked with its hold; with a session id, it closes the one labelled pane whose claude runs that session, so one of two panes under the name closes, the row and its close time left to the other while it stands
@@ -33,7 +34,7 @@ set -euo pipefail
 #   --brief <file>     with resume alone, anywhere among its words: the resumed session's first prompt has it read ~/.playground/<file>; without it, a resume's first prompt has it act on the after-resume hook's instruction
 #   --account <email>  with any mode but restore, close or read, anywhere among its words, refused while usage.accounts lists a Claude row and not this one, but this machine's own login, and on a worker's, reviewer's or tester's Claude start while usage.accounts lists a Claude row, which the refusal lists in order, and no ops/session-resume/sides.json under 10 minutes old names the workers' side, which a start with no --account takes first but for a usage.pinnedKinds kind: the session logs in as that Claude account, its token read from the Keychain (the service usage.keychainService names) by the new pane's own shell, which stops on an empty one before claude runs; this machine's own login starts on its config with no token, past the account split, its usage judged as a bare start's; with --backend glm it takes a GLM row's label instead
 #   --backend glm      with any mode but restore, close, read, a reviewer's, a tester's or a manager's but the second dispatcher's (a manager plans and routes, so every MANAGER_KINDS kind runs on Claude: the glm rule), outside a checkout of an org ext.links guards and on a brief naming no word of the glm-refused-sources list, anywhere among its words: the session runs on Z.ai's GLM (models.glm, glm-5.3-flash by default) through Claude Code, its key read from the Keychain (the service models.glmKeychainService names, the account its usage.accounts row's label names: --account's, else the first GLM row's) by the new pane's own shell, which stops on an empty one before claude runs
-#   --backend local    the places glm takes but the second dispatcher's or a researcher's, and with no --account, --model or --ssh: the session runs on this machine's local model (K) through Claude Code, at http://127.0.0.1:8000, or on 8001 when its models/state.json names a server there alone, or with --server <port> on the peer's through ops-model-tunnel's loopback port (local-cap.ts's TUNNEL_PORTS), which falls back to this machine's own model while an eval night's exclusive model lease holds the peer (a resume keeping its pin), under the served name local with a placeholder token, in the window its server card declares (max_model_len less 8192, else 120000), its --effort set as thinking and named on the launch line, since the model's chat template reads no effort: low turns thinking off, medium caps it at 8192 tokens, and high, xhigh and max leave it uncapped; refused while that port lists no served name local, and while this machine's maxSessions local sessions are live (models/state.json, else 6)
+#   --backend local    the places glm takes but a researcher's, and with no --account, --model or --ssh: the session runs on this machine's local model (K) through Claude Code, at http://127.0.0.1:8000, or on 8001 when its models/state.json names a server there alone, or with --server <port> on the peer's through ops-model-tunnel's loopback port (local-cap.ts's TUNNEL_PORTS), which falls back to this machine's own model while an eval night's exclusive model lease holds the peer (a resume keeping its pin), under the served name local with a placeholder token, in the window its server card declares (max_model_len less 8192, else 120000), its --effort set as thinking and named on the launch line, since the model's chat template reads no effort: low turns thinking off, medium caps it at 8192 tokens, and high, xhigh and max leave it uncapped; refused while that port lists no served name local, and while this machine's maxSessions local sessions are live (models/state.json, else 6)
 #   --backend claude   the same places: the session runs on Claude (the default; named to set its pin on a fresh start)
 #   --harness codex    with the first dispatcher's manager start or its resume alone, on a scratch data folder (PLAYGROUND_DATA_DIR naming one) until phase 3 lifts that, and no --backend, --account, --model or --effort: the session runs in Codex (the codex on PATH), its CODEX_HOME the data folder's codex/, whose config.toml, hooks.json (the factory's guards and the beat) and app-server-daemon/settings.json each launch writes; its hooks always run trusted (--dangerously-bypass-hook-trust), and it fails closed: a session whose SessionStart hook writes no beat within 60 seconds has its pane closed and the start refused, with no new pin, record or roster row (a resume keeps its earlier ones), and a pane herdr will not close is named for you to close; a Codex start also stops when PowerShell is installed (a pwsh or powershell on PATH, or /usr/local/bin/pwsh), which the beat names. The beat names its thread, which takes the session's name through codex app-server's thread/name/set.
 #   --harness claude-code  the default: the session runs in Claude Code.
@@ -513,14 +514,15 @@ def cpu_idle5():
         pass
     return share
 
-# every row carries the CPU's idle share now (cpu_idle) and over about 5 minutes (cpu_idle5), the free share and reads_only, read here when its gates did not read them, for the Planner's read of the load gate; no gate reads these, and an --ssh probe's row takes its target's free share and no CPU reading
+# every row carries the CPU's idle share now (cpu_idle) and over about 5 minutes (cpu_idle5), the free share and reads_only, read here when its gates did not read them, for the Planner's read of the load gate; an --ssh probe's row takes its target's free share and no CPU reading
 def row_fields():
     if host:
         readings.setdefault("free", target.get("free") if isinstance(target.get("free"), int) else None)
     else:
         if "cpu_idle" not in readings:
             readings["cpu_idle"] = cpu_idle()
-        readings["cpu_idle5"] = cpu_idle5()
+        if "cpu_idle5" not in readings:
+            readings["cpu_idle5"] = cpu_idle5()
         if "free" not in readings:
             readings["free"] = free_share()
     readings.setdefault("reads_only", bool(reads_only))
@@ -576,15 +578,30 @@ def pct(part, whole):
 def fmt(x):
     return f"{x:g}"
 
-# a manager (spawn.sh's dispatcher and lead roles) over the load line passes while the CPU reads MANAGER_IDLE_MIN% idle or more, run-slot's default bar for slots 2 to 4 (after a reboot load5 still carries the boot's spike and every settled start still counts, so the line held the managers' restore at 63% idle)
+# a manager (spawn.sh's dispatcher and lead roles) over the load line passes while the CPU reads IDLE_MIN% idle or more, run-slot's default bar for slots 2 to 6 (after a reboot load5 still carries the boot's spike and every settled start still counts, so the line held the managers' restore at 63% idle)
 MANAGER_ROLES = ("dispatcher", "lead")
-MANAGER_IDLE_MIN = 40
+IDLE_MIN = 40
 
 def manager_room():
     if role not in MANAGER_ROLES:
         return False
     readings["cpu_idle"] = cpu_idle()
-    return readings["cpu_idle"] is not None and readings["cpu_idle"] >= MANAGER_IDLE_MIN
+    return readings["cpu_idle"] is not None and readings["cpu_idle"] >= IDLE_MIN
+
+# what keeps any other start over the load line from passing on the idle share, [] when it passes: IDLE_MIN% idle now, IDLE_MIN% idle over the last 5 minutes, and load5 under the cores; a reading that is missing counts as not idle, and an --ssh probe has none, since its target's peer read holds no idle share
+def idle_misses(load5, cores):
+    if host:
+        return [f"no idle share of {host} reads"]
+    readings["cpu_idle"], readings["cpu_idle5"] = cpu_idle(), cpu_idle5()
+    misses = []
+    for key, when in (("cpu_idle", "now"), ("cpu_idle5", "over the last 5 minutes")):
+        if readings[key] is None:
+            misses.append(f"the CPU's idle share {when} does not read")
+        elif readings[key] < IDLE_MIN:
+            misses.append(f"the CPU reads {readings[key]:g}% idle {when}, under {IDLE_MIN}%")
+    if load5 >= cores:
+        misses.append(f"load5 {load5:.2f} is not under the {cores} cores")
+    return misses
 
 if backend in ("glm", "local") and not host:
     starts = "a GLM session" if backend == "glm" else "a local session"
@@ -672,12 +689,22 @@ else:
         share = (gates["reviewReserve"] if role == "worker" else 0) if size == "small" else gates["smallReserve"]
         keep = cap * share
         readings["reserve"] = keep
-        # the owner's rule keeps the load under its line, so a worker or two can be closed to make room: a load at or over the line refuses whatever the CPU's idle share, but a --priority start passes while a priority file passes it (PRIORITY_FILE), since priority work comes first, a resume of a row spawn.sh closed live in the last 15 minutes passes (JUST_CLOSED), since that session already counts in the load, and a manager passes while the CPU reads idle (manager_room); the memory gate still reads all three
+        # a load at or over the line refuses unless the CPU reads idle now and over 5 minutes with load5 under the cores (idle_misses), but a --priority start passes while a priority file passes it (PRIORITY_FILE), since priority work comes first, a resume of a row spawn.sh closed live in the last 15 minutes passes (JUST_CLOSED), since that session already counts in the load, and a manager passes while the CPU reads idle now (manager_room); load_pass names the way a start passed, and the memory gate still reads them all
         if priority:
             readings["priority"] = priority
         elif just_closed:
             readings["just_closed"] = just_closed
-        elif readings["load_gate"] + starts >= cap - keep and not manager_room():
+        if readings["load_gate"] + starts < cap - keep:
+            readings["load_pass"] = "under the line"
+        elif priority:
+            readings["load_pass"] = "priority"
+        elif just_closed:
+            readings["load_pass"] = "just closed"
+        elif manager_room():
+            readings["load_pass"] = "manager"
+        elif role not in MANAGER_ROLES and not (misses := idle_misses(load5, cores)):
+            readings["load_pass"] = "idle share"
+        else:
             at = (
                 f"{cap:g}, the {cores} cores at {mult_name} {mult:g}"
                 if mult != 1
@@ -685,7 +712,7 @@ else:
             )
             at = f"{at} on {host}" if host else at
             at = f"at or over {at}" if not keep else f"at or over {cap - keep:g}: {at}, less the {keep:g} kept for {'checkers (gates.reviewReserve; this start is a small worker)' if size == 'small' else f'small items (this start is {size})'}"
-            idle = "" if role not in MANAGER_ROLES else f", and the CPU's idle share, which passes a manager at {MANAGER_IDLE_MIN}% or more, does not read (top -l 2 -n 0), nor Linux's /proc/stat" if readings["cpu_idle"] is None else f", and the CPU reads {readings['cpu_idle']:g}% idle ({source['cpu_idle']}), under the {MANAGER_IDLE_MIN}% a manager needs to pass it"
+            idle = f"; an idle CPU does not pass it, since {' and '.join(misses)}" if role not in MANAGER_ROLES else f", and the CPU's idle share, which passes a manager at {IDLE_MIN}% or more, does not read (top -l 2 -n 0), nor Linux's /proc/stat" if readings["cpu_idle"] is None else f", and the CPU reads {readings['cpu_idle']:g}% idle ({source['cpu_idle']}), under the {IDLE_MIN}% a manager needs to pass it"
             refuse("load", f"max(load1, load5) is {readings['load_gate']:.2f} (load1 {load1:.2f}, load5 {load5:.2f}) and {starts:g} started in the last {fmt(gates['startsWindow'] / 60)} minutes, {at}{idle}. Wait for it to fall, or close a session that is done, and run it again.")
     except Skip:
         pass
@@ -1423,6 +1450,13 @@ sandbox_ready() {
 
 MODE=${1:-}
 [ $# -gt 0 ] && shift
+# A worktree's old copy can lack a fix the main checkout's has, so only the modes that start nothing (close, read) run from a copy that differs. A test's changed copy runs with its data folder inside the test sandbox, which no session's is, whatever marker its environment carries.
+if [[ ! $MODE =~ ^(close|read)?$ ]] && [[ $DATA != "${TEST_SANDBOX_HOME:-none}"/* ]]; then
+  compared=0
+  cmp -s "$0" "$MAIN/scripts/spawn.sh" || compared=$?
+  [ "$compared" -ne 1 ] || { echo "spawn.sh refuses: this copy, $REPO/scripts/spawn.sh, differs from the main checkout's, so it can lack a fix; run $MAIN/scripts/spawn.sh with the same words" >&2; exit 1; }
+  [ "$compared" -eq 0 ] || { echo "spawn.sh refuses: it cannot compare this copy with the main checkout's, since $MAIN/scripts/spawn.sh is missing or cannot be read" >&2; exit 1; }
+fi
 [ -z "$REPORTS_TO" ] || [ "$MODE" = worker ] || usage "--reports-to is for a worker, not ${MODE:-no mode}"
 [ -z "$IN_DIR" ] || [ "$MODE" = worker ] || usage "--in is for a worker, not ${MODE:-no mode}"
 [ -z "$READS_ONLY" ] || [ "$MODE" = worker ] || usage "--reads-only is for a worker, not ${MODE:-no mode}"
@@ -1866,7 +1900,7 @@ case "$MODE" in
     ROLE=$(role_of_kind "$KIND")
     [ -n "$ROLE" ] || refuse "$NAME is not a factory session's name, and the roster gives it no kind"
     [ "$KIND" = dispatcher ] && first_dispatcher "$NAME" && FIRST=1
-    # A checker whose roster row names an ended worker is ended again on the checker reaper's next pass unless a live worker serves one of its open PRs (checker-worker-gone; the rule: scripts/ops/README.md's optimizer/ entry), so its row moves to the worker it now serves before it comes back.
+    # A checker whose roster row names an ended worker is ended again by the checker reaper unless a live worker serves one of its open PRs (checker-worker-gone; the rule: scripts/ops/README.md's optimizer/ entry), so its row moves to the worker it now serves before it comes back.
     if [[ $ROLE =~ ^(reviewer|tester)$ ]]; then
       serves=$(roster_field "$NAME" worker)
       [ -z "$serves" ] || [ "$(roster_field "$serves" status)" != ended ] ||
@@ -2166,7 +2200,7 @@ fi
 # The second dispatcher: a dispatcher's manager start that is not the first, a dispatcher's name with -2, or a roster slot of 2.
 SECOND=
 if [ "$KIND" = dispatcher ] && { { [ "$MODE" = manager ] && [ -z "$FIRST" ]; } || second_dispatcher "$NAME" || [ "$(roster_field "$NAME" slot)" = 2 ]; }; then SECOND=1; fi
-# Claude plans and researches (the glm rule), and spawn.sh holds that by kind: a manager plans and routes, so every manager kind runs on Claude, but the second dispatcher on GLM (Inbox #i520).
+# Claude plans and researches (the glm rule), and spawn.sh holds that by kind: a manager plans and routes, so every manager kind runs on Claude, but the second dispatcher on GLM or the local model (Inbox #i520).
 if [[ $BACKEND =~ ^(glm|local)$ ]] && [ -z "$SECOND" ]; then
   kind=$(kind_of "$NAME")
   [[ ! $(role_of_kind "$kind") =~ ^(dispatcher|lead)$ ]] || refuse "$NAME, a manager of the $kind kind, plans and routes on Claude (the glm rule), so it takes no --backend $BACKEND"
@@ -2177,8 +2211,8 @@ if [ "$BACKEND" = local ]; then
 fi
 [ -z "$LOCAL_PORT" ] || [ "$BACKEND" = local ] || refuse "--server picks a local model, so it takes --backend local"
 # Inbox #i520: the second dispatcher never shares the first's login, so it keeps answering when the first runs out.
-if [ -n "$SECOND" ] && [ "$BACKEND" != glm ] && [ -z "$ACCOUNT" ]; then
-  refuse "$NAME, the second dispatcher, runs on --backend glm, or on Claude with --account <email>, a second account: on this machine's own login it would run out with the first, and --backend local takes no dispatcher, since a dispatcher plans"
+if [ -n "$SECOND" ] && [[ ! $BACKEND =~ ^(glm|local)$ ]] && [ -z "$ACCOUNT" ]; then
+  refuse "$NAME, the second dispatcher, runs on --backend glm, on --backend local, or on Claude with --account <email>, a second account: on this machine's own login it would run out with the first"
 fi
 case "${EFFORT:-high}" in
   low | medium | high | xhigh | max) ;;
@@ -2460,7 +2494,9 @@ fi
 # Claude Code reads the alias sonnet, a helper's from the factory settings, as its own default, so a Claude start names models.claude's first Sonnet; GLM and the local model map it themselves below.
 SONNET=
 if [ -z "$OFF_CLAUDE" ] && [ "$HARNESS" != codex ]; then SONNET=$(printf '%s\n' $CLAUDE_MODELS | grep -m1 '^claude-sonnet-' || true); fi
-LAUNCH="env ${UNSET}${CARRY}PLAYGROUND_ROLE=$ROLE claude"
+# A message waits until the running command ends, so a dispatcher's foreground command goes on in the background after 15 s; a lead, a worker and a checker keep Claude Code's own limit.
+ASIDE=; [ "$ROLE" = dispatcher ] && ASIDE="CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=15000 "
+LAUNCH="env ${UNSET}${CARRY}${ASIDE}PLAYGROUND_ROLE=$ROLE claude"
 # Single quotes keep the lookup as text, so the pane's own shell reads the token, never into an argv, this script's output or the roster; the pane stops on an empty one before claude runs.
 [ -n "$ACCOUNT" ] && LAUNCH='tk="$(security find-generic-password -s '"$KEYCHAIN"' -a '"$ACCOUNT"' -w)" || exit 1; [ -n "$tk" ] || { echo "The '"$KEYCHAIN"' item for '"$ACCOUNT"' holds an empty token; save it again with security add-generic-password -s '"$KEYCHAIN"' -a '"$ACCOUNT"' -w, then respawn." >&2; exit 1; }; CLAUDE_CODE_OAUTH_TOKEN="$tk" '"$LAUNCH"
 # Remote Control forms no link for a start on a token (CLAUDE_CODE_OAUTH_TOKEN, measured), so SendMessage never reaches it: --remote-control warns on an --account start, and on an --ssh one whose machine holds no claude.ai sign-in.
@@ -2573,6 +2609,9 @@ if manager:
     settings["permissions"] = {**permissions, "deny": sorted({*permissions.get("deny", []), "Agent", "Workflow"})}
 # The home skill set link-skills.sh turns on at user scope stays off here, since the session loads its own set (below) and two plugins that ship one name refuse it at call time.
 settings["enabledPlugins"] = {**settings.get("enabledPlugins", {}), "ws-home@ws": False}
+# The Vercel plugin's MCP tools do not fit the local model's window once a session loads one tool through ToolSearch.
+if backend == "local":
+    settings["enabledPlugins"]["vercel@claude-plugins-official"] = False
 if backend in ("glm", "local"):
     settings["env"] = {**settings.get("env", {}), "CLAUDE_CODE_ENABLE_TELEMETRY": "0", "OTEL_METRICS_EXPORTER": "none"}
 if sandbox:

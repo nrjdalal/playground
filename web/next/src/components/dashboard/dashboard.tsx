@@ -19,8 +19,9 @@ import {
 import { useBuildReload } from "@/lib/build-reload"
 import { useDashboardChats, type DashboardChats, type Outbox } from "@/lib/chat"
 import {
-  dispatcherOf,
-  pickWorker,
+  NONE_SHOWN,
+  pickView,
+  shownAfter,
   useHeldLights,
   useDashboardSocket,
   useEntries,
@@ -57,6 +58,8 @@ export type DashboardContext = {
   dispatcher: string | null
   // Every name the dispatcher role goes to, the primary first, as the API gives them; null until the socket's first board.
   dispatchers: readonly string[] | null
+  // Whether the selected session has ended since this page showed it live: its view stays, with no message box.
+  ended: boolean
   // The socket's own problem, the read's error frame, which the System item's light shows as lost; problem adds the selected stream's.
   feedProblem: DashboardProblem | null
   // Each live session's light once it has held (useHeldLights), which its icon shows; a session not yet settled shows its own.
@@ -170,6 +173,7 @@ export function DashboardProvider({
     dispatcher,
     dispatchers,
     generation,
+    partial,
     problem,
     restoring,
     subscribe,
@@ -234,14 +238,25 @@ export function DashboardProvider({
   )
   const [requested] = useQueryState("worker")
   const onDashboard = usePathname() === "/dashboard"
-  const selectedId = onDashboard ? pickWorker(requested, workers, dispatcher) : null
-  const selected = workers?.find((w) => w.sessionId === selectedId) ?? null
+  const [lastShown, setLastShown] = useState(NONE_SHOWN)
+  const shown = shownAfter(lastShown, {
+    dispatcher,
+    partial,
+    requested: onDashboard ? requested : null,
+    workers: allowed ? workers : null,
+  })
+  if (shown !== lastShown) setLastShown(shown)
+  const { primary } = shown
+  const { ended, worker: selected } = onDashboard
+    ? pickView((requested && shown.views.get(requested)) || null, primary, dispatcher)
+    : { ended: false, worker: null }
+  const selectedId = selected?.sessionId ?? null
   // Playground's transcript is read on every page, as your chat or beside the page, so moving between pages never reads it again; another session's only while it is selected
-  const primary = allowed ? dispatcherOf(workers, dispatcher) : null
   const primaryId = primary?.sessionId ?? null
   const otherId = selectedId === primaryId ? null : selectedId
-  const own = useEntries(primaryId, subscribe, generation)
-  const picked = useEntries(otherId, subscribe, generation)
+  const isLive = (id: string | null) => workers?.some((w) => w.sessionId === id) ?? false
+  const own = useEntries(primaryId, subscribe, generation, isLive(primaryId))
+  const picked = useEntries(otherId, subscribe, generation, isLive(otherId))
   const asideChat = selectedId !== primaryId ? primary : null
   // the socket sends one chat's spinner line: the page's, else the aside's
   const watched = selectedId ?? primaryId
@@ -259,7 +274,7 @@ export function DashboardProvider({
     agentLabel,
   )
   // after a roll serves a new build, an open tab reloads onto it once (the production build has no dev socket)
-  useBuildReload(outbox.messages)
+  useBuildReload(outbox.messages, ended)
   // The Other group's two toggles, here for the same reason as the inbox: the group leaves the sidebar with its last session, and the sidebar unmounts on a narrow screen, so state kept there would reset. The sidebar and the dashboard's table share them, as they show the one group. Other and Scripts open or close as every sidebar group does, kept across reloads.
   const [otherOpen, setOtherOpen] = useGroupOpen("Other", false)
   const [otherShowIdle, setOtherShowIdle] = useState(false)
@@ -337,6 +352,7 @@ export function DashboardProvider({
       connected,
       dispatcher,
       dispatchers,
+      ended,
       feedProblem: problem,
       held,
       managers,
@@ -361,6 +377,7 @@ export function DashboardProvider({
       connected,
       dispatcher,
       dispatchers,
+      ended,
       held,
       managers,
       open,

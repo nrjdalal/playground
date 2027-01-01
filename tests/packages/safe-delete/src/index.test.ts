@@ -44,6 +44,7 @@ import {
   restore,
   type Roots,
   rowPullRequests,
+  scratchHolder,
   SESSION_SETTINGS,
   stripTrash,
   unpushed,
@@ -53,6 +54,152 @@ import {
 const dirs: string[] = []
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { force: true, recursive: true })
+})
+
+describe("scratchHolder", () => {
+  const data = () => {
+    const at = realpathSync(mkdtempSync(join(tmpdir(), "in-use-")))
+    dirs.push(at)
+    for (const dir of ["scratch", "scratchpad"])
+      mkdirSync(join(at, dir, "a1b2c3-worker", "clone"), { recursive: true })
+    return at
+  }
+
+  test.each(["scratch", "scratchpad"])(
+    "names a process that works in a %s folder or names a path in it, however its command line writes the path",
+    (dir) => {
+      const at = data()
+      const folder = join(at, dir, "a1b2c3-worker")
+      const by = (command: string, cwd = "/") =>
+        scratchHolder(folder, at, () => [proc(4_194_305, command, cwd)])
+      expect(by("bun run dev", folder)).toBe(
+        `${folder} is held by pid 4194305 (bun run dev) working in ${folder}`,
+      )
+      expect(by("bun run dev", join(folder, "clone"))).toContain("is held by pid 4194305")
+      for (const named of [
+        folder,
+        `${folder}/clone/serve.ts --port 0`,
+        `~/.playground/${dir}/a1b2c3-worker/run-1.log`,
+        `$HOME/.playground/${dir}/a1b2c3-worker/run-1.log`,
+        `${dir}/a1b2c3-worker/run-1.log`,
+        `"${folder}"`,
+        `'${folder}';`,
+      ])
+        expect(by(`bash -c x > ${named}`)).toMatch(
+          /is held by pid 4194305 \(bash -c x > .*\) working in \/$/,
+        )
+    },
+  )
+
+  test("a path written from the process's own working folder, or with a double slash, names the folder too", () => {
+    const at = data()
+    const folder = join(at, "scratch", "a1b2c3-worker")
+    const by = (command: string, cwd: string) =>
+      scratchHolder(join(folder, "clone"), at, () => [proc(4_194_305, command, cwd)])
+    expect(by("tail -f clone/in/f.txt", folder)).toContain("is held by pid 4194305")
+    expect(by("tail -f ../a1b2c3-worker/clone", join(at, "scratch"))).toBeNull()
+    expect(by("tail -f ../scratch/a1b2c3-worker/./clone", join(at, "scratch"))).toContain(
+      "pid 4194305",
+    )
+    expect(by(`tail -f ${at}/scratch//a1b2c3-worker/clone/f.txt`, "/")).toContain("pid 4194305")
+    expect(by("tail -f clone/in/f.txt", "/")).toBeNull()
+    // lsof's words for a working folder it may not read
+    const unread = "/proc/4194305/cwd (readlink: Permission denied)"
+    expect(by("tail -f clone/in/f.txt", unread)).toBeNull()
+    expect(by(`tail -f ${folder}/clone/f.txt`, unread)).toContain("pid 4194305")
+  })
+
+  test("a path that leads into the folder through a link names it too, from any working folder", () => {
+    const at = data()
+    const folder = join(at, "scratch", "a1b2c3-worker")
+    const links = join(at, "links")
+    mkdirSync(links)
+    symlinkSync(folder, join(links, "pad"))
+    symlinkSync(at, join(links, "root"))
+    symlinkSync(`${folder}-2`, join(links, "other"))
+    const by = (command: string, cwd = "/") =>
+      scratchHolder(folder, at, () => [proc(4_194_305, command, cwd)])
+    expect(by(`tail -f ${links}/pad/run-1.log`)).toContain("is held by pid 4194305")
+    expect(by("tail -f pad", links)).toContain("is held by pid 4194305")
+    // the file is not there yet, and the folder is
+    expect(by(`bun serve.ts ${links}/pad/clone/new/f.txt`)).toContain("is held by pid 4194305")
+    for (const free of [`${links}/other/f.txt`, `${links}/root/ops/f.txt`, `${links}/gone/f.txt`])
+      expect(by(`tail -f ${free}`)).toBeNull()
+  })
+
+  test("a folder whose name only starts the same, the other folder of the pair and a path outside both hold nothing", () => {
+    const at = data()
+    const folder = join(at, "scratch", "a1b2c3-worker")
+    const others = [
+      proc(4_194_305, `bun ${folder}-2/serve.ts`, `${folder}-2`),
+      proc(4_194_306, `bun ${folder}.log`, "/"),
+      proc(4_194_307, `bun ${join(at, "scratchpad", "a1b2c3-worker")}/serve.ts`, "/"),
+    ]
+    expect(scratchHolder(folder, at, () => others)).toBeNull()
+    // no other path of the data folder is this check's
+    expect(scratchHolder(join(at, "ops"), at, () => null)).toBeNull()
+  })
+
+  test("the command's own process and its parents hold nothing, and a stranger beside them does", () => {
+    const at = data()
+    const folder = join(at, "scratch", "a1b2c3-worker")
+    const row = (pid: number, ppid: number, command = `playground rm ${folder}`) => ({
+      ...proc(pid, command, "/"),
+      ppid,
+    })
+    const line = [row(process.pid, 4_194_320), row(4_194_320, 4_194_310), row(4_194_310, 1)]
+    expect(scratchHolder(folder, at, () => line)).toBeNull()
+    const stranger = row(4_194_340, 4_194_310, `tail -f ${folder}/a`)
+    expect(scratchHolder(folder, at, () => [...line, stranger])).toContain("pid 4194340")
+    // a shell's copy of itself, as in a pipe into a loop or under run-slot.sh, keeps its parent's whole line
+    const copy = row(4_194_340, 4_194_320)
+    expect(scratchHolder(folder, at, () => [...line, copy])).toBeNull()
+    for (const counts of [
+      { ...copy, cwd: folder },
+      // the same line started elsewhere, a copy of the copy, and a parent whose line is another one
+      { ...copy, ppid: 1 },
+      { ...copy, ppid: undefined },
+      { ...copy, pid: 4_194_341, ppid: 4_194_340 },
+      { ...copy, command: `tail -f ${folder}/a` },
+    ])
+      expect(scratchHolder(folder, at, () => [...line, copy, counts])).toContain(
+        `pid ${counts.pid}`,
+      )
+    // a parent the list does not hold, or whose line it lacks
+    expect(scratchHolder(folder, at, () => [line[0]!, copy])).toContain("pid 4194340")
+    expect(
+      scratchHolder(folder, at, () => [line[0]!, row(4_194_320, 4_194_310, ""), copy]),
+    ).toContain("pid 4194340")
+    // a loop in the list ends the walk
+    expect(
+      scratchHolder(folder, at, () => [row(process.pid, 4_194_320), row(4_194_320, process.pid)]),
+    ).toBeNull()
+  })
+
+  test.each(["scratch", "scratchpad"])(
+    "a data folder whose %s is a link is checked where the link leads",
+    (dir) => {
+      const [at, other] = [data(), data()]
+      rmSync(join(at, dir), { recursive: true })
+      symlinkSync(join(other, dir), join(at, dir))
+      const folder = join(at, dir, "a1b2c3-worker")
+      const led = join(other, dir, "a1b2c3-worker")
+      const by = (command: string, cwd = "/") =>
+        scratchHolder(folder, at, () => [proc(4_194_305, command, cwd)])
+      expect(by("bun run dev", led)).toContain(`${led} is held by pid 4194305`)
+      for (const named of [folder, led, `~/.playground/${dir}/a1b2c3-worker/run-1.log`])
+        expect(by(`tail -f ${named}`)).toContain("is held by pid 4194305")
+      expect(by(`tail -f ${folder}-2/run-1.log`)).toBeNull()
+      expect(scratchHolder(folder, at, () => null)).toContain("cannot be listed")
+    },
+  )
+
+  test("a list that cannot be read holds it", () => {
+    const at = data()
+    expect(scratchHolder(join(at, "scratch", "a1b2c3-worker"), at, () => null)).toContain(
+      "cannot be listed",
+    )
+  })
 })
 
 // A made-up process for the holder check: no process starts, the list is data.
@@ -2103,6 +2250,24 @@ describe("removeScratch", () => {
     expect(existsSync(join(dir, MARKER))).toBe(true)
     expect(removeScratch(dir, tmp)).toBeNull()
     expect(existsSync(dir)).toBe(false)
+  })
+
+  test("keeps the marker of a folder it could not finish, so a second call removes it", () => {
+    const { root } = machine()
+    const tmp = join(root, "tmp")
+    mkdirSync(tmp)
+    // each file system lists names in an order of its own, so ten names, and the marker written last too
+    for (let n = 0; n < 10; n++) {
+      const dir = makeScratch("job-", tmp)
+      const held = join(dir, `held-${n}`)
+      file(join(held, "x"))
+      rmSync(join(dir, MARKER))
+      file(join(dir, MARKER))
+      chmodSync(held, 0o555)
+      expect(() => removeScratch(dir, tmp)).toThrow()
+      chmodSync(held, 0o755)
+      expect(removeScratch(dir, tmp)).toBeNull()
+    }
   })
 
   test("refuses a folder with no marker, one outside the temp folder, and a symlink", () => {

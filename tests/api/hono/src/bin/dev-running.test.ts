@@ -94,12 +94,23 @@ describe("pre-commit's dev-stack step", () => {
 
 // A fresh checkout has no .env, and the prebuild after this step builds packages that check one, so `bun run dev` failed there before its launcher could write it.
 describe("bun run dev's first step on a fresh checkout", () => {
-  const first = async (args: string[]) => {
+  // the arguments a root script gives the step, so each test runs the script's own line
+  const argsOf = async (script: "dev" | "serve") => {
+    const { scripts } = await Bun.file(join(ROOT, "package.json")).json()
+    return scripts[script].split(" && ")[0].split(`${SCRIPT} `)[1].split(" ")
+  }
+  // `repo` is PLAYGROUND_REPO, which each factory session has and a new user has not; ROOT stands in for the main checkout when it names it
+  const first = async (args: string[], repo?: string) => {
     const root = mkdtempSync(join(DIR, "fresh-"))
     writeFileSync(join(root, ".env.example"), "BETTER_AUTH_SECRET=\nNODE_ENV=local\n")
     const proc = Bun.spawn(["bun", "--no-env-file", SCRIPT, ...args], {
       cwd: ROOT,
-      env: { ...process.env, DEV_ENV_ROOT: root, DEV_RECORD: join(root, "none.pgid") },
+      env: {
+        ...process.env,
+        DEV_ENV_ROOT: root,
+        DEV_RECORD: join(root, "none.pgid"),
+        PLAYGROUND_REPO: repo,
+      },
       stderr: "pipe",
       stdin: "ignore",
       stdout: "ignore",
@@ -109,19 +120,46 @@ describe("bun run dev's first step on a fresh checkout", () => {
     return { code, env: join(root, ".env"), stderr }
   }
 
-  test("writes .env from .env.example with a generated secret, before the prebuild runs", async () => {
-    const { code, env, stderr } = await first(["start"])
-    expect(code).toBe(0)
-    expect(stderr).toBe(
-      "dev: started .env from .env.example, with a generated BETTER_AUTH_SECRET\n",
-    )
-    expect(readFileSync(env, "utf8")).toMatch(/^BETTER_AUTH_SECRET=\S{40,}$/m)
-    expect(statSync(env).mode & 0o777).toBe(0o600)
+  test.each([
+    ["a person's own checkout, with no PLAYGROUND_REPO", undefined],
+    ["a factory worktree, beside its main checkout", DIR],
+  ])(
+    "in %s, writes .env from .env.example with a generated secret, before the prebuild runs",
+    async (_, repo) => {
+      const { code, env, stderr } = await first(await argsOf("dev"), repo)
+      expect(code).toBe(0)
+      expect(stderr).toBe(
+        "dev: started .env from .env.example, with a generated BETTER_AUTH_SECRET\n",
+      )
+      expect(readFileSync(env, "utf8")).toMatch(/^BETTER_AUTH_SECRET=\S{40,}$/m)
+      expect(statSync(env).mode & 0o777).toBe(0o600)
+    },
+    30_000,
+  )
+
+  test("in the factory's main checkout, refuses before it writes a .env, and says where to run it", async () => {
+    const { code, env, stderr } = await first(await argsOf("dev"), ROOT)
+    expect(existsSync(env)).toBe(false)
+    expect({ code, stderr }).toEqual({
+      code: 1,
+      stderr:
+        "dev: refusing to start: this is the factory's main checkout, which stays clean; run it from your own worktree\n",
+    })
   }, 30_000)
 
-  test("pre-commit's run of the same step writes nothing", async () => {
-    const { code, env } = await first([])
-    expect(code).toBe(0)
+  // an install may keep its live dashboard in the checkout PLAYGROUND_REPO names, and its supervisor starts it with `bun run serve`
+  test("bun run serve in the factory's main checkout is not refused, and still writes a first .env", async () => {
+    const { code, env, stderr } = await first(await argsOf("serve"), ROOT)
+    expect({ code, stderr }).toEqual({
+      code: 0,
+      stderr: "dev: started .env from .env.example, with a generated BETTER_AUTH_SECRET\n",
+    })
+    expect(existsSync(env)).toBe(true)
+  }, 30_000)
+
+  test("pre-commit's run of the same step writes nothing, and passes in the factory's main checkout", async () => {
+    const { code, env, stderr } = await first([], ROOT)
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" })
     expect(existsSync(env)).toBe(false)
   }, 30_000)
 })

@@ -42,6 +42,12 @@
   --color-destructive: var(--destructive);
   --color-inactive: var(--inactive);
   --color-info: var(--info);
+  --color-mark-6: var(--mark-6);
+  --color-mark-5: var(--mark-5);
+  --color-mark-4: var(--mark-4);
+  --color-mark-3: var(--mark-3);
+  --color-mark-2: var(--mark-2);
+  --color-mark-1: var(--mark-1);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-accent-foreground: var(--accent-foreground);
@@ -84,6 +90,12 @@
   --destructive: var(--color-red-600);
   --inactive: var(--color-neutral-600);
   --info: var(--color-blue-600);
+  --mark-1: var(--color-cyan-600);
+  --mark-2: var(--color-fuchsia-600);
+  --mark-3: var(--color-indigo-600);
+  --mark-4: var(--color-pink-600);
+  --mark-5: var(--color-teal-600);
+  --mark-6: var(--color-violet-600);
   --success: var(--color-green-600);
   --warning: var(--color-amber-600);
   --border: oklch(0.922 0 0);
@@ -127,6 +139,12 @@
   --destructive: var(--color-red-500);
   --inactive: var(--color-neutral-500);
   --info: var(--color-blue-500);
+  --mark-1: var(--color-cyan-500);
+  --mark-2: var(--color-fuchsia-500);
+  --mark-3: var(--color-indigo-500);
+  --mark-4: var(--color-pink-500);
+  --mark-5: var(--color-teal-500);
+  --mark-6: var(--color-violet-500);
   --success: var(--color-green-500);
   --warning: var(--color-amber-500);
   --border: oklch(1 0 0 / 10%);

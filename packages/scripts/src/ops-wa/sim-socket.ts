@@ -7,10 +7,12 @@ export function simSocket(user: string) {
   let upsert: (arg: Upsert) => void = () => {}
   const sock: Sock = {
     ev: {
+      emit: (_, arg) => upsert(arg as Upsert),
       on: (name, fn) => {
         if (name === "messages.upsert") upsert = fn as typeof upsert
       },
     },
+    groupFetchAllParticipating: async () => ({}),
     sendMessage: async () => ({ key: { id: `sim-out-${++sends}` } }),
     updateProfilePicture: async () => {
       throw new Error("the sandbox has no profile photo")
@@ -19,7 +21,7 @@ export function simSocket(user: string) {
   }
   return {
     say: (from: string, message: Record<string, unknown>) =>
-      upsert({
+      sock.ev.emit("messages.upsert", {
         messages: [{ key: { fromMe: false, id: `sim-in-${++heard}`, remoteJid: from }, message }],
         type: "notify",
       }),

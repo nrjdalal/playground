@@ -1113,7 +1113,16 @@ function lex(src, known = {}) {
   }
 }
 function lexAll(src, known) {
-  const lx = { commands: [], i: 0, known, scope: 0, scopes: [-1], src, token: freshToken() };
+  const lx = {
+    braces: [],
+    commands: [],
+    i: 0,
+    known,
+    scope: 0,
+    scopes: [-1],
+    src,
+    token: freshToken()
+  };
   list(lx, 0, false);
   calledAgain(lx.commands, src);
   if (lx.commands.some((c) => c.words.some((w) => /^chpwd/.test(w.value))))
@@ -1122,7 +1131,7 @@ function lexAll(src, known) {
   braced(lx.commands);
   for (const c of casePatterns(lx.commands, true))
     c.casePattern = true;
-  return { commands: lx.commands, scopes: lx.scopes };
+  return { braces: lx.braces, commands: lx.commands, scopes: lx.scopes };
 }
 var BRACED = new Set([
   "elif",
@@ -1670,6 +1679,7 @@ function dollar(lx, plain = false) {
   }
   if (next === "{") {
     const end = balanced(src, lx.i + 1, "{", "}", plain);
+    lx.braces.push(src.slice(lx.i, end));
     const name = /^\$\{([A-Za-z_]\w*|\d+)(?::?\?[^}]*)?\}$/.exec(src.slice(lx.i, end))?.[1];
     readText(lx, src.slice(lx.i + 2, end - 1));
     lx.i = end;
@@ -5153,6 +5163,7 @@ async function codexName(sessionId, environment = process.env) {
   } catch {}
   return name;
 }
+var nameOf = async (sessionId, environment) => await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
 async function rosterKind(name, environment = process.env) {
   const path = join3(dataDirOf(environment), "roster.json");
   try {
@@ -5173,7 +5184,7 @@ async function sessionRole(environment, sessionId) {
   if (typeof sessionId !== "string")
     return "";
   try {
-    const name = await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
+    const name = await nameOf(sessionId, environment);
     const role = name && await rosterRole(name, environment);
     if (role)
       return role;

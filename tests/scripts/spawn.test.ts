@@ -135,7 +135,9 @@ describe("under the gates it spawns", () => {
     )
     expect(r.code).toBe(0)
     expect(r.roster?.slice(0, 3)).toEqual(["set", "m4n7vw-dispatcher", "kind=dispatcher"])
-    expect(launchAfterRm(r)).toContain("env PLAYGROUND_ROLE=dispatcher claude -n m4n7vw-dispatcher")
+    expect(launchAfterRm(r)).toContain(
+      "env CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=15000 PLAYGROUND_ROLE=dispatcher claude -n m4n7vw-dispatcher",
+    )
     const other = await spawn(
       ["column", "dispatcher", "x7mh4d-ops", OLD.dispatcher, "w1:p2", "l.md"],
       [],

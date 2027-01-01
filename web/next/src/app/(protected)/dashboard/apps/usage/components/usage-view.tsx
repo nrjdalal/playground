@@ -50,7 +50,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { appById } from "@/lib/apps"
 import { useNow } from "@/lib/dashboard"
 import { SETUP } from "@/lib/setup"
-import { byWeekReset, joinedLine } from "@/lib/system"
+import { byWeekReset, joinedLine, noFiveHour } from "@/lib/system"
 import { relativeTime } from "@/lib/time"
 import {
   fetchUsage,
@@ -175,9 +175,14 @@ export const usageWindowConfig: Record<string, ColumnConfig> = {
 const percentOf = (window: AccountUsage["usage"]["sevenDay"]): string =>
   window ? `${Math.round(window.usedPercent)}%` : "No reading"
 
-const accountColumns = (now: Date): ColumnDef<Features, AccountUsage, unknown>[] => [
+const accountColumns = (
+  accounts: AccountUsage[],
+  now: Date,
+): ColumnDef<Features, AccountUsage, unknown>[] => [
   textColumn<AccountUsage>("account", "Account", (row) => row.account),
-  textColumn<AccountUsage>("fiveHour", "5-hour", (row) => percentOf(row.usage.fiveHour)),
+  ...(noFiveHour({ accounts, usage: null })
+    ? []
+    : [textColumn<AccountUsage>("fiveHour", "5-hour", (row) => percentOf(row.usage.fiveHour))]),
   textColumn<AccountUsage>("week", "Week", (row) => percentOf(row.usage.sevenDay)),
   textColumn<AccountUsage>(
     "read",
@@ -198,7 +203,7 @@ export const usageAccountConfig: Record<string, ColumnConfig> = {
 function Accounts({ accounts, now }: { accounts: AccountUsage[]; now: Date }) {
   const table = useStaticTable({
     columnConfig: usageAccountConfig,
-    columns: accountColumns(now),
+    columns: accountColumns(accounts, now),
     data: accounts,
     getRowId: (row) => row.account,
   })
@@ -244,7 +249,9 @@ function Windows({ now, report }: { now: Date; report: UsageReport }) {
     columns: windowColumns(now),
     data: windows
       ? [
-          { id: "five", label: "5-hour", window: windows.fiveHour },
+          ...(windows.fiveHourNone
+            ? []
+            : [{ id: "five", label: "5-hour", window: windows.fiveHour }]),
           { id: "week", label: "Week", window: windows.sevenDay },
         ]
       : [],

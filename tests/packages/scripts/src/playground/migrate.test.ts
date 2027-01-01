@@ -267,6 +267,18 @@ describe("playground migrate", () => {
     ).toEqual(["octo-owner"])
   })
 
+  test("a settings.json that does not read stops the run with its line, and nothing is written", () => {
+    const data = dataWith("damaged")
+    migrate(data, source, depsOf(source, skills, HOME, CHECKOUT), false)
+    const path = join(scopeDir(data, LOGIN), "settings.json")
+    writeFileSync(path, "{")
+    expect(migrate(data, source, depsOf(source, skills, HOME, CHECKOUT), false).at(-1)).toEqual({
+      line: `- the settings: ${LOGIN}'s settings.json does not read, so no setting changes until it is mended: ${path}`,
+      ok: false,
+    })
+    expect(readFileSync(path, "utf8")).toBe("{")
+  })
+
   test("a second run leaves every value already there", () => {
     const data = dataWith("again")
     migrate(data, source, depsOf(source, skills, HOME, CHECKOUT), false)

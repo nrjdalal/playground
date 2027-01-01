@@ -34,13 +34,13 @@ PROGRESS=${RUNNER_HOST_PROGRESS:-300}
 mkdir -p -m 700 "$HOME/.ssh"
 SSH=(bash -c 'cd / && exec ssh "$@"' ssh -i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15
   -o ControlMaster=auto -o ControlPersist=60 -o "ControlPath=$HOME/.ssh/pg-%C" "$(id -un)@$IP")
-# the room a run leaves the box's model server, defined here alone and passed to suite.sh's take() as the run's need: 15 GiB of MemAvailable past the run's peak, a suite's 4.5 GiB (measured on the old runner box, 24 Oct) or an exec's 2 GiB (estimated)
+# the room a run leaves the box's model server, defined here alone and passed to suite.sh's take() as the run's need: 15 GiB of MemAvailable past the run's peak, a suite's 4.5 GiB (measured on the old runner box, 24 Oct) or an exec's 3.5 GiB (measured 16 to 30 Dec on the 3,600 runs whose command names one of box_fits' kinds in run-slot.sh, a test, type check, lint or format check, whole suites aside: 28 went past it, 112 past the earlier 2 GiB)
 FLOOR_KB=$((15 * 1024 * 1024))
 # the box's run folder, under its user's home and outside its data folder ~/.playground, so a test sandbox that hides the data folder still reaches the run's tree; suite.sh runs from the copy ci.sh puts there
 # record() puts it in the box's machine record, and record.test.ts holds it to the check's watched places
 BOX_CI_DIR=.cache/playground-ci
 SUITE_PEAK_KB=$((4608 * 1024))
-EXEC_PEAK_KB=$((2 * 1024 * 1024))
+EXEC_PEAK_KB=$((3584 * 1024))
 # reserved: whether an exclusive cpu lease holds the box's machine, by the same read as run-slot.sh's box_reserved, printing `<machine> <until> <holder>`; a table that does not read counts as no lease. The live ci.sh is a copy in the data folder, so it finds the lease CLI through the run-slot.sh link there
 reserved() {
   local ops=$HERE/.. cli=../../packages/scripts/src/leases/cli.ts

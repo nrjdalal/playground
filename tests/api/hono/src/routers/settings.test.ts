@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -145,6 +145,56 @@ describe("Settings > Jobs' writes through PUT /api/v1/settings/:key (#1336)", ()
     expect(readSetting(data, KEY)!.rows).toEqual([{ key: KEY, scope: ME, value: body.value }])
   })
 })
+
+test("a settings.json that does not read answers 409 with its line, to a read and to a write, which changes no file", async () => {
+  const data = setUp()
+  const who = { actor: "u-owner", author: "owner", inboxRef: null, reason: "seed" }
+  setSetting(data, { key: KEY, scope: ME, value: { enabled: true } }, who)
+  const path = join(dirname(loginPath(data)), ME, "settings.json")
+  writeFileSync(path, "{")
+  spies.push(signedIn("owner"))
+  const message = `${ME}'s settings.json does not read, so no setting changes until it is mended: ${path}`
+  for (const response of [
+    await app.request("http://127.0.0.1/"),
+    await app.request(`http://127.0.0.1/${KEY}`),
+    await put(WRITES["the toggle"], ...here()),
+  ]) {
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: { code: "CONFLICT", message } })
+  }
+  expect(readFileSync(path, "utf8")).toBe("{")
+})
+
+test.each(["{", null])(
+  "with an org's settings.json damaged or gone (%p), the time zone and the start's harness answer as sessions run, and a third key as before",
+  async (body) => {
+    const data = setUp()
+    const who = { actor: "u-owner", author: "owner", inboxRef: null, reason: "seed" }
+    const set = {
+      "clock.ownerZone": "Europe/Lisbon",
+      "factory.repo": "acme/app",
+      "harness.alpha": "codex",
+    }
+    for (const [key, value] of Object.entries(set))
+      expect(setSetting(data, { key, scope: ME, value }, who).ok).toBe(true)
+    setSetting(data, { key: "bot.rooms", scope: "acme", value: {} }, who)
+    spies.push(signedIn("owner"))
+    const read = (key: string) => app.request(`http://127.0.0.1/${key}`)
+    for (const scope of ["acme", ME]) {
+      const path = join(dirname(loginPath(data)), scope, "settings.json")
+      if (body) writeFileSync(path, body)
+      else rmSync(path)
+      for (const key of ["clock.ownerZone", "harness.alpha"] as const) {
+        const response = await read(key)
+        expect(response.status).toBe(200)
+        expect((await response.json()).data).toMatchObject({ key, value: set[key] })
+      }
+      if (body)
+        for (const at of ["factory.repo", "clock.ownerZone?org=acme"])
+          expect((await read(at)).status).toBe(409)
+    }
+  },
+)
 
 // #1797: Settings > Extensions > WhatsApp saves its two numbers through this PUT, and the page reads each back by its last 4 digits alone, so no answer of this router carries a whole number.
 describe("WhatsApp's numbers through /api/v1/settings (#1797)", () => {

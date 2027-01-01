@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import type { Delivery } from "../../../../../api/hono/src/lib/dashboard/deliver"
 import type { SettingChanging } from "../../../../../api/hono/src/lib/dashboard/sdk"
+import type { Live } from "../../../../../api/hono/src/lib/dashboard/workers"
 
 // The router's auth refuses Better Auth's default secret under NODE_ENV=production, which CI's build step sets; any secret serves requests that carry no session. Set before the router loads.
 process.env.BETTER_AUTH_SECRET ||= "dashboard-router-test-secret-not-for-use-anywhere"
@@ -13,6 +14,7 @@ const {
   dashboardRouter,
   feedAnswerSchema,
   feedParamsSchema,
+  liveSession,
   managersOrderLimiter,
   messageLimiter,
   modeLimiter,
@@ -32,12 +34,13 @@ const {
   uploadForm,
 } = await import("../../../../../api/hono/src/routers/dashboard")
 const { errorHandler } = await import("../../../../../api/hono/src/lib/error")
+const { dashboardHub } = await import("../../../../../api/hono/src/lib/dashboard/hub")
 const { MAX_ATTACHMENT_BYTES, storeAttachment, readAttachment } =
   await import("../../../../../api/hono/src/lib/dashboard/attachments")
 const { mkdtempSync, rmSync } = await import("node:fs")
 const { tmpdir } = await import("node:os")
 const { join } = await import("node:path")
-const { DISPATCHER, DISPATCHER_SECONDARY } =
+const { DISPATCHER, DISPATCHER_SECONDARY, DISPATCHERS } =
   await import("../../../../../api/hono/src/lib/dashboard/workers")
 const { changeHostedMode, SDK_PROBE, SdkHost } =
   await import("../../../../../api/hono/src/lib/dashboard/sdk")
@@ -83,6 +86,63 @@ const trusted = (): string => {
   const origins: unknown = env.HONO_TRUSTED_ORIGINS
   return Array.isArray(origins) ? String(origins[0]) : String(origins).split(",")[0]!.trim()
 }
+
+describe("the session a chat opens", () => {
+  const list = (...ids: string[]) =>
+    ({
+      surfaces: new Map(),
+      transcripts: new Map(ids.map((id) => [id, `/made-up/${id}.jsonl`])),
+      workers: ids.map((id) => ({ name: id, sessionId: id })),
+    }) as unknown as Live
+  const reader = (live: Live) => {
+    let reads = 0
+    return { read: async () => (reads++, live), reads: () => reads }
+  }
+
+  test("comes from the list the hub holds, with no fresh read of the sessions", async () => {
+    const held = list("s-1", "s-2")
+    const { read, reads } = reader(list("s-1"))
+    const found = await liveSession("s-2", held, read)
+    expect(found.live).toBe(held)
+    expect(found.worker.sessionId).toBe("s-2")
+    expect(reads()).toBe(0)
+  })
+
+  test("takes one fresh read when the hub holds no whole list, or one without the session", async () => {
+    for (const held of [null, list("s-1")]) {
+      const fresh = list("s-1", "s-2")
+      const { read, reads } = reader(fresh)
+      expect((await liveSession("s-2", held, read)).live).toBe(fresh)
+      expect(reads()).toBe(1)
+    }
+  })
+
+  test("asks the dashboard's own hub when no list is handed in, and reads afresh when that one was cut short", async () => {
+    const before = dashboardHub.snapshot
+    const held = list("s-1")
+    const fresh = list("s-1")
+    try {
+      for (const { live, found, times } of [
+        { found: held, live: held, times: 0 },
+        { found: fresh, live: { ...held, partial: true }, times: 1 },
+      ]) {
+        Object.assign(dashboardHub, { live })
+        const { read, reads } = reader(fresh)
+        expect((await liveSession("s-1", undefined, read)).live).toBe(found)
+        expect(reads()).toBe(times)
+      }
+    } finally {
+      Object.assign(dashboardHub, { live: before })
+    }
+  })
+
+  test("is a 404 once a fresh read does not know it either", async () => {
+    const { read, reads } = reader(list("s-1"))
+    const error = await liveSession("s-9", list("s-1"), read).catch((thrown: unknown) => thrown)
+    expect(error).toMatchObject({ code: "NOT_FOUND", status: 404 })
+    expect(reads()).toBe(1)
+  })
+})
 
 describe("the dashboard routes", () => {
   test("every route turns away a request with no session", async () => {
@@ -291,17 +351,70 @@ describe("answerPrompt", () => {
 describe("sendMessage", () => {
   const actor = { email: "owner@local.host", id: "u-1" }
 
-  test("phase 2a sends to the dispatcher and the hosted session only, before anything is delivered", async () => {
-    let called = false
-    const send = async () => {
-      called = true
+  // #4686: the owner reaches every live session while the dispatcher is stuck, so any name goes to deliver(), whose own checks decide
+  test("a message to any session's name goes through deliver(), never onto the hosted session's input", async () => {
+    const typed: Delivery[] = []
+    const hosted: Delivery[] = []
+    const send = async (delivery: Delivery) => {
+      typed.push(delivery)
+      return { at: "now", ok: true as const, sessionId: `s-${delivery.to}` }
+    }
+    const sendHosted = async (delivery: Delivery) => {
+      hosted.push(delivery)
+      return { at: "now", ok: true as const, sessionId: "s-hosted" }
+    }
+    const names = [
+      "assistant",
+      "builder",
+      "ops",
+      "optimizer",
+      "planner",
+      "k3m9px-probe",
+      "k3m9px-reviewer",
+      "k3m9px-runner",
+      "k3m9px-tester",
+      "k3m9px-worker",
+    ]
+    for (const to of names) {
+      expect(
+        await sendMessage({ text: "hi", to }, actor, send, async () => null, sendHosted),
+      ).toEqual({ at: "now", sessionId: `s-${to}` })
+    }
+    expect(typed).toEqual(names.map((to) => ({ actor, text: "hi", to })))
+    expect(hosted).toEqual([])
+  })
+
+  test("a stack redirected to a throwaway probe (PLAYGROUND_DISPATCHER) sends to its dispatchers and the hosted session alone, so a test never types into a real session", async () => {
+    const reached: string[] = []
+    const send = async ({ to }: Delivery) => {
+      reached.push(to)
       return { at: "now", ok: true as const, sessionId: "s" }
     }
-    const refused = await sendMessage({ text: "hi", to: "worker-envy" }, actor, send).catch(
-      (error: { status: number }) => error,
+    const message = (to: string) =>
+      sendMessage(
+        { text: "hi", to },
+        actor,
+        send,
+        async () => null,
+        send,
+        undefined,
+        undefined,
+        true,
+      )
+    for (const to of ["assistant", "ops", "k3m9px-worker"]) {
+      expect(await message(to).catch((error: unknown) => error)).toMatchObject({
+        code: "FORBIDDEN",
+        status: 403,
+      })
+    }
+    expect(reached).toEqual([])
+    for (const to of [...DISPATCHERS, SDK_PROBE]) await message(to)
+    expect(reached).toEqual([...DISPATCHERS, SDK_PROBE])
+    // the route passes no such mark, so the default is what holds the boundary on a real stack
+    const source = new URL("../../../../../api/hono/src/routers/dashboard.ts", import.meta.url)
+    expect(await Bun.file(source).text()).toContain(
+      "redirected = Boolean(env.PLAYGROUND_DISPATCHER),",
     )
-    expect(refused).toMatchObject({ code: "FORBIDDEN", status: 403 })
-    expect(called).toBe(false)
   })
 
   test("a message to the session the dashboard hosts goes on its input, never typed into a terminal", async () => {
@@ -348,6 +461,32 @@ describe("sendMessage", () => {
     expect(hosted).toEqual([])
   })
 
+  test("a refusal behind an earlier message says so, and a draft's does not (#4774)", async () => {
+    const refused = { code: "INPUT_NOT_EMPTY" as const, ok: false as const, reason: "waits" }
+    const said = (result: typeof refused & { behind?: true }) =>
+      sendMessage(
+        { text: "hi", to: "dispatcher" },
+        actor,
+        async () => result,
+        async () => null,
+      ).catch((error: { details?: unknown }) => error)
+    expect(JSON.stringify(await said({ ...refused, behind: true }))).toContain('"behind":true')
+    expect(JSON.stringify(await said(refused))).not.toContain("behind")
+  })
+
+  test("a held message's refusal says when its session compacts, and nothing when it does not", async () => {
+    const held = { code: "QUEUED" as const, ok: false as const, reason: "held" }
+    const said = (result: typeof held & { compacting?: true }) =>
+      sendMessage(
+        { text: "hi", to: "dispatcher" },
+        actor,
+        async () => result,
+        async () => null,
+      ).catch((error: { details?: unknown }) => error)
+    expect(JSON.stringify(await said({ ...held, compacting: true }))).toContain('"compacting":true')
+    expect(JSON.stringify(await said(held))).not.toContain("compacting")
+  })
+
   test("a delivery comes back as its time and session", async () => {
     const send = async () => ({
       at: "2026-10-06T12:00:00.000Z",
@@ -360,49 +499,12 @@ describe("sendMessage", () => {
     })
   })
 
-  // #780: the Assistant's own chat sends through deliver() too, to the session the roster seats as the assistant and to no other manager
-  test("a message to the session in the assistant seat goes through deliver(), and one to another manager is FORBIDDEN before anything is sent", async () => {
-    const sent: Delivery[] = []
-    const send = async (delivery: Delivery) => {
-      sent.push(delivery)
-      return { at: "2026-11-03T21:00:00.000Z", ok: true as const, sessionId: "s-a" }
-    }
-    const seat = async () => "errands"
-    const message = (to: string) =>
-      sendMessage({ text: "hi", to }, actor, send, undefined, undefined, undefined, undefined, seat)
-    expect(await message("errands")).toEqual({ at: "2026-11-03T21:00:00.000Z", sessionId: "s-a" })
-    expect(sent).toEqual([expect.objectContaining({ actor, text: "hi", to: "errands" })])
-    for (const to of ["builder", "ops"]) {
-      expect(await message(to).catch((error: unknown) => error)).toMatchObject({
-        code: "FORBIDDEN",
-        status: 403,
-      })
-    }
-    const none = await sendMessage(
-      { text: "hi", to: "errands" },
-      actor,
-      send,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      async () => undefined,
-    ).catch((error: unknown) => error)
-    expect(none).toMatchObject({ code: "FORBIDDEN", status: 403 })
-    expect(sent).toHaveLength(1)
-  })
-
   test("a thread is the dispatcher's alone, so the assistant's chat opens none", async () => {
     const send = async () => ({ at: "now", ok: true as const, sessionId: "s-a" })
     const refused = await sendMessage(
       { newThread: true, text: "hi", to: "errands" },
       actor,
       send,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      async () => "errands",
     ).catch((error: unknown) => error)
     expect(refused).toMatchObject({ code: "VALIDATION_ERROR", status: 400 })
   })

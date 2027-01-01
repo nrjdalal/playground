@@ -332,6 +332,14 @@ export async function readTail(
   }
 }
 
+// The messages Claude Code put in its queue in the middle of a turn, each as a person's entry, from the file's last TAIL_BYTES: it writes that line at once, and the message's own only when the session takes it. The steps a chat draws never hold them.
+export const readQueue = async (path: string): Promise<Entry[]> =>
+  (await Bun.file(path).slice(-TAIL_BYTES).text()).split("\n").flatMap((line) => {
+    const d = line.includes('"enqueue"') ? parseRecord(line) : null
+    if (d?.type !== "queue-operation") return []
+    return human(str(d.timestamp), "", str(d.content))
+  })
+
 // A subagent's id as Claude Code writes it, which names its transcript file; anything else could walk out of the folder.
 export const AGENT_ID_PATTERN = /^[0-9a-z]{1,64}$/
 
@@ -395,7 +403,7 @@ export function lastAgentName(text: string): string | null {
   return null
 }
 
-// One subagent (an Agent tool run) or background process (a Bash run_in_background) a session started, as its row's dropdown lists it. id is the tool call's id; taskId the id Claude Code gave it once it went to the background, which its notifications and TaskStop name. A subagent that runs in the foreground is done when its result arrives; a background one when its notification says so. A process is labelled by its Bash call's description, else its command's first line, else Process; command is that first line, and job (its working directory and command) names it across restarts.
+// One subagent (an Agent tool run) or background process (a Bash run_in_background, or a command Claude Code moved there by itself) a session started, as its row's dropdown lists it. id is the tool call's id; taskId the id Claude Code gave it once it went to the background, which its notifications and TaskStop name. A subagent that runs in the foreground is done when its result arrives; a background one when its notification says so. A process is labelled by its Bash call's description, else its command's first line, else Process; command is that first line, and job (its working directory and command) names it across restarts.
 export type SessionTask = {
   command?: string
   endedAt: string | null
@@ -477,6 +485,28 @@ const textOf = (content: unknown): string =>
         .map((block) => (isRecord(block) && typeof block.text === "string" ? block.text : ""))
         .join("\n")
 
+// A Bash call as the background process its row lists.
+const processOf = (
+  { at, id, input }: Pick<OpenCall, "at" | "id" | "input">,
+  cwd: string,
+  taskId: string | null,
+): SessionTask => {
+  const bash = isRecord(input) ? input : {}
+  const command = firstLine(str(bash.command))
+  const label = firstLine(str(bash.description)) || command || "Process"
+  return {
+    ...(command ? { command: clip(command, SUMMARY_LIMIT) } : {}),
+    endedAt: null,
+    id,
+    job: command ? `${cwd}\n${command}` : undefined,
+    kind: "process",
+    label: clip(label, SUMMARY_LIMIT),
+    startedAt: at,
+    state: "running",
+    taskId,
+  }
+}
+
 // Pure: one transcript line folded into what earlier lines said. A subagent's own lines (isSidechain) are its parent's business only through the Agent call and its result, so they count for nothing here.
 export function factsIn(line: string, into: SessionFacts): SessionFacts {
   const d = parseRecord(line)
@@ -507,27 +537,27 @@ export function factsIn(line: string, into: SessionFacts): SessionFacts {
         const label = firstLine(str(input.description)) || str(input.subagent_type) || "Subagent"
         tasks[id] = { ...base, kind: "agent", label: clip(label, SUMMARY_LIMIT) }
       } else if (block.name === "Bash" && input.run_in_background === true) {
-        const command = firstLine(str(input.command))
-        const label = firstLine(str(input.description)) || command || "Process"
-        const job = command ? `${str(d.cwd)}\n${command}` : undefined
-        tasks[id] = {
-          ...base,
-          ...(command ? { command: clip(command, SUMMARY_LIMIT) } : {}),
-          job,
-          kind: "process",
-          label: clip(label, SUMMARY_LIMIT),
-        }
+        tasks[id] = processOf({ at, id, input }, str(d.cwd), null)
       } else if (block.name === "TaskStop") {
         const task = findTask(tasks, str(input.task_id) || str(input.shell_id))
         if (task) tasks[task.id] = ended(task, "stopped", at)
       }
     }
   }
+  const answers =
+    Array.isArray(content) && content.some((b) => isRecord(b) && b.type === "tool_result")
+  // a prompt comes only once each call before it has its result, so a call still open there is one a crash left behind; the text a tool call loads (sourceToolUseID) is no prompt
+  if (d.type === "user" && !answers && !str(d.sourceToolUseID)) calls = []
+  // written as a call begins, which can be long after its reply when it waits for the call beside it
+  if (d.type === "call-started" && at) {
+    calls = calls.map((call) => (call.id === d.toolUseId ? { ...call, at } : call))
+  }
   if (d.type === "user" && Array.isArray(content)) {
     const result = isRecord(d.toolUseResult) ? d.toolUseResult : {}
     for (const block of content) {
       if (!isRecord(block) || block.type !== "tool_result") continue
-      calls = calls.filter((call) => call.id !== block.tool_use_id)
+      const call = calls.find((open) => open.id === block.tool_use_id)
+      calls = calls.filter((open) => open !== call)
       if (pickers.open.includes(str(block.tool_use_id))) {
         pickers = {
           answeredAt: at || null,
@@ -536,6 +566,10 @@ export function factsIn(line: string, into: SessionFacts): SessionFacts {
         }
       }
       const task = tasks[str(block.tool_use_id)]
+      // a command that ran too long for the foreground, which Claude Code moved to the background by itself
+      if (call && !task && str(result.backgroundTaskId)) {
+        tasks[call.id] = processOf(call, str(d.cwd), str(result.backgroundTaskId))
+      }
       if (!task || task.state !== "running") continue
       const taskId = str(result.backgroundTaskId) || str(result.agentId) || null
       if (block.is_error === true) tasks[task.id] = ended(task, "failed", at)
@@ -579,6 +613,7 @@ export function factsOf(text: string, into: SessionFacts = NO_FACTS): SessionFac
       line.includes('"type":"assistant"') ||
       line.includes('"type":"user"') ||
       line.includes('"tool_result"') ||
+      line.includes('"type":"call-started"') ||
       line.includes("<task-notification>") ||
       line.includes(INTERRUPTED) ||
       line.includes('"task_status"')

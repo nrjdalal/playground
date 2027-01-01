@@ -31,6 +31,93 @@ export type Commit = {
   trailers?: [string, string][]
 }
 
+// A scope's file that does not read, or is gone though its scope's last commit holds it; its message names the file and quotes none of it.
+export class Unread extends Error {
+  override name = "Unread"
+  constructor(message: string, path: string) {
+    super(`${message} until it is mended: ${path}`)
+  }
+}
+
+// A JSON file's value, or undefined when it does not open or parse.
+const jsonAt = (path: string): unknown => {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"))
+  } catch {
+    return undefined
+  }
+}
+
+export const SETTINGS_FILE = "settings.json"
+const listFiles = () => GUARD_LISTS.map((name) => `lists/${name}.json`)
+
+// Those of a scope's files that are not on the disk while its last commit holds them; git runs only when one is missing.
+const goneFrom = (dir: string, files: string[]): string[] => {
+  const missing = files.filter((file) => !statSync(join(dir, file), { throwIfNoEntry: false }))
+  return missing.length
+    ? extGit(dir, ["ls-tree", "--name-only", "HEAD", "--", ...missing])
+        .out.split("\n")
+        .filter(Boolean)
+    : []
+}
+
+// Those of a scope's lists that are there and do not read.
+const damagedLists = (dir: string): string[] =>
+  listFiles().filter((file) => existsSync(join(dir, file)) && jsonAt(join(dir, file)) === undefined)
+
+// A scope's settings: none when it has no file, and Unread when the file is there and does not open, does not parse or holds no object, so a damaged file never counts as an empty one.
+export const settingsIn = (data: string, scope: string): Record<string, unknown> => {
+  const path = join(scopeDir(data, scope), SETTINGS_FILE)
+  if (!statSync(path, { throwIfNoEntry: false })) return {}
+  const values = jsonAt(path)
+  if (values && typeof values === "object" && !Array.isArray(values))
+    return values as Record<string, unknown>
+  throw new Unread(`${scope}'s ${SETTINGS_FILE} does not read, so no setting changes`, path)
+}
+
+const damagedIn = (data: string, scope: string): Unread | undefined => {
+  try {
+    settingsIn(data, scope)
+  } catch (error) {
+    return error as Unread
+  }
+}
+
+// Why a scope's settings do not read: settingsIn's error, or a file gone from the folder while the scope's last commit still holds it. It can run git, so it is for a write of policy.json and Ops' look, never for a plain read.
+export const unreadIn = (data: string, scope: string): Unread | undefined => {
+  const dir = scopeDir(data, scope)
+  if (goneFrom(dir, [SETTINGS_FILE]).length)
+    return new Unread(
+      `${scope}'s ${SETTINGS_FILE} is gone, so no setting changes`,
+      join(dir, SETTINGS_FILE),
+    )
+  return damagedIn(data, scope)
+}
+
+// The first scope's settings that do not read, core's first.
+export const unreadSettings = (data: string): Unread | undefined => {
+  for (const scope of [CORE, ...scopesIn(data)]) {
+    const unread = unreadIn(data, scope)
+    if (unread) return unread
+  }
+}
+
+// A line for each scope's settings file and list that does not read, core's first.
+export const unreadFiles = (data: string): string[] =>
+  [CORE, ...scopesIn(data)].flatMap((scope) => {
+    const dir = scopeDir(data, scope)
+    const unread = unreadIn(data, scope)
+    const gone = goneFrom(dir, listFiles())
+    const line = (file: string, why: string) =>
+      new Unread(`${scope}'s ${file} ${why}, so the last good list stays in use`, join(dir, file))
+        .message
+    return [
+      ...(unread ? [unread.message] : []),
+      ...damagedLists(dir).map((file) => line(file, "does not read")),
+      ...gone.map((file) => line(file, "is gone")),
+    ]
+  })
+
 export const lockPath = (data: string) => `${extensionsDir(data)}.lock`
 
 // A lock this old outlived the write that took it.
@@ -324,7 +411,7 @@ const pruneEmpty = (dir: string, at: string) => {
     }
 }
 
-// One write to a scope: its folder made a repository on its first write, the change run under the lock with the scope's folder and the root, then everything it changed in the scope committed there as one commit; the new commit's sha, or undefined when nothing changed and allowEmpty is not set. A change that leaves the root's own files alone says so with writesRoot false, and then lifts its scope alone once the scope exists. Core ships with the checkout, so it is refused.
+// One write to a scope: its folder made a repository on its first write, the change run under the lock with the scope's folder and the root, then everything changed in the scope, but a file that is gone or does not read, committed there as one commit; the new commit's sha, or undefined when nothing changed and allowEmpty is not set. A change that leaves the root's own files alone says so with writesRoot false, and then lifts its scope alone once the scope exists. Core ships with the checkout, so it is refused.
 export const commitExt = (
   data: string,
   scope: string,
@@ -344,9 +431,13 @@ export const commitExt = (
         mkdirSync(dir, { recursive: true })
         mustGit(dir, ["init", "-q", "-b", "main"])
       }
+      const gone = goneFrom(dir, [SETTINGS_FILE, ...listFiles()])
       change(dir, extensionsDir(data))
-      mustGit(dir, ["add", "-A"])
-      const changed = mustGit(dir, ["status", "--porcelain"]) !== ""
+      // a file gone before this change, or one that does not read, stays out, so the last commit keeps the good one; a file this change takes out goes
+      const out = [...goneFrom(dir, gone), ...damagedLists(dir)]
+      if (damagedIn(data, scope)) out.push(SETTINGS_FILE)
+      mustGit(dir, ["add", "-A", "--", ".", ...out.map((file) => `:(exclude)${file}`)])
+      const changed = extGit(dir, ["diff", "--cached", "--quiet"]).code !== 0
       if (!changed && !commit.allowEmpty) return undefined
       const who = { email: "playground", name: commit.author }
       mustGit(
@@ -442,7 +533,7 @@ export const unionLists = (values: unknown[]): unknown =>
         : all,
   )
 
-// Each guard's list as the root's hooks/<list>.json, the union of the login's, each org's and core's lists/<list>.json, so a guard sees every term any scope holds; a list no scope holds is removed, so its guard refuses. The names with no list, for the caller to report. A list that does not parse is left out, and the guard's own check refuses the shape.
+// Each guard's list as the root's hooks/<list>.json, the union of the login's, each org's and core's lists/<list>.json, so a guard sees every term any scope holds; a list no scope holds is removed, so its guard refuses. The names with no list, for the caller to report. A list that does not read, or is gone though its scope's last commit holds it, leaves the last joined one as it is.
 export const deriveHooks = (
   data: string,
   login: string,
@@ -452,23 +543,18 @@ export const deriveHooks = (
   const missing: string[] = []
   const files = new Map<string, string | null>()
   const order = [login, ...scopesIn(data).filter((scope) => scope !== login)]
+  const dirs = [...order.map((scope) => scopeDir(data, scope)), core]
+  const gone = new Set(dirs.flatMap((dir) => goneFrom(dir, listFiles())))
   for (const name of GUARD_LISTS) {
-    const found = [...order.map((scope) => scopeDir(data, scope)), core]
-      .map((dir) => join(dir, "lists", `${name}.json`))
-      .filter(existsSync)
+    const found = dirs.map((dir) => join(dir, "lists", `${name}.json`)).filter(existsSync)
     if (!found.length) missing.push(name)
-    const values = found.flatMap((path) => {
-      try {
-        return [JSON.parse(readFileSync(path, "utf8"))]
-      } catch {
-        return []
-      }
-    })
+    const values = found.map(jsonAt)
+    if (values.includes(undefined) || gone.has(`lists/${name}.json`)) continue
     files.set(
       `hooks/${name}.json`,
       !found.length
         ? null
-        : found.length === 1 || !values.length
+        : found.length === 1
           ? readFileSync(found[0]!, "utf8")
           : `${JSON.stringify(unionLists(values), null, 2)}\n`,
     )

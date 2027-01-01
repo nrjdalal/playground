@@ -1,5 +1,14 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -7,6 +16,9 @@ import { z } from "../../../../packages/settings/node_modules/zod"
 import {
   CORE_READ_ONLY,
   defineSettings,
+  deriveRoot,
+  extRepoOf,
+  GUARD_LISTS,
   listSettings,
   readSetting,
   resetSetting,
@@ -17,8 +29,10 @@ import {
   jobKey,
   RETIRED,
   scopeDir,
+  unreadFiles,
   type Who,
   writeFiles,
+  writeTree,
 } from "../../../../packages/settings/src"
 
 process.env.PLAYGROUND_LOGIN = "made-up-me"
@@ -416,5 +430,246 @@ describe("an org's own job row (PG-1363)", () => {
     const result = set(data, key, ME, row, who("at the login"))
     expect(result).toMatchObject({ ok: false })
     expect(file(data, `${ME}/settings.json`)[key]).toBeUndefined()
+  })
+})
+
+describe("a settings.json that is there and does not read", () => {
+  const ROOMS = { "example-bot": "example/room#1" }
+  const at = (data: string, path: string) => join(extensionsDir(data), path)
+  const text = (data: string, path: string) => readFileSync(at(data, path), "utf8")
+  const filled = () => {
+    const data = fresh()
+    set(data, "bot.rooms", ME, ROOMS, who("a room"))
+    set(data, "ext.repos", ME, { acme: "acme-inc/shared" }, who("shared"))
+    set(data, "folderFixture.count", "acme", 6, who("six"))
+    return data
+  }
+  const says = (data: string, scope: string) =>
+    `${scope}'s settings.json does not read, so no setting changes until it is mended: ${at(data, `${scope}/settings.json`)}`
+
+  test("no write goes through, whichever scope it is in, and every file stays as it was", () => {
+    for (const scope of [ME, "acme"])
+      for (const damaged of ['{"bot.rooms": {', "[]", "null", "3", ""]) {
+        const data = filled()
+        writeFileSync(at(data, `${scope}/settings.json`), damaged)
+        const files = [`${ME}/settings.json`, "acme/settings.json", "policy.json"]
+        const before = files.map((path) => text(data, path))
+        const refused = { message: says(data, scope), ok: false, status: 409 } as const
+        expect(set(data, "folderFixture.count", ME, 2, who("two"))).toEqual(refused)
+        expect(set(data, "folderFixture.count", "acme", 2, who("two"))).toEqual(refused)
+        expect(resetSetting(data, { key: "ext.repos", scope: ME }, who("none"))).toEqual(refused)
+        expect(files.map((path) => text(data, path))).toEqual(before)
+        expect([commits(data), commits(data, "acme")]).toEqual(["2", "1"])
+      }
+  })
+
+  test("each read throws the line, which holds none of the file's words", () => {
+    const data = filled()
+    writeFileSync(at(data, `${ME}/settings.json`), '{"made-up-word": ')
+    expect(() => listSettings(data)).toThrow(says(data, ME))
+    expect(() => readSetting(data, "folderFixture.count")).toThrow(says(data, ME))
+    expect(says(data, ME)).not.toContain("made-up-word")
+  })
+
+  test("the root keeps its last good policy.json, takes the lists, and is rebuilt once the file reads", () => {
+    const data = filled()
+    const good = text(data, `${ME}/settings.json`)
+    const policy = text(data, "policy.json")
+    writeFileSync(at(data, `${ME}/settings.json`), good.slice(0, -3))
+    mkdirSync(at(data, `${ME}/lists`), { recursive: true })
+    writeFileSync(at(data, `${ME}/lists/playground-terms.json`), '["made-up-term"]')
+    expect(() => deriveRoot(data, ME)).toThrow(says(data, ME))
+    expect(text(data, "policy.json")).toBe(policy)
+    expect(text(data, "hooks/playground-terms.json")).toContain("made-up-term")
+    expect(extRepoOf(data, ME, "acme")).toBe("acme-inc/shared")
+    writeFileSync(at(data, "policy.json"), "{")
+    expect(() => extRepoOf(data, ME, "acme")).toThrow("acme: no settings name its repository")
+    writeFileSync(at(data, `${ME}/settings.json`), good)
+    deriveRoot(data, ME)
+    expect(text(data, "policy.json")).toBe(policy)
+  })
+
+  test("one that cannot be opened is no missing one", () => {
+    const data = filled()
+    rmSync(at(data, "acme/settings.json"))
+    mkdirSync(at(data, "acme/settings.json"))
+    expect(() => listSettings(data)).toThrow(says(data, "acme"))
+    expect(() => deriveRoot(data, ME)).toThrow(says(data, "acme"))
+  })
+
+  test("one gone from the folder while its last commit holds it refuses a write, and its commit keeps it", () => {
+    const data = filled()
+    const policy = text(data, "policy.json")
+    const gone = at(data, "acme/settings.json")
+    const message = `acme's settings.json is gone, so no setting changes until it is mended: ${gone}`
+    rmSync(gone)
+    expect(set(data, "folderFixture.count", ME, 2, who("two"))).toEqual({
+      message,
+      ok: false,
+      status: 409,
+    })
+    expect(() => deriveRoot(data, ME)).toThrow(message)
+    expect(unreadFiles(data)).toEqual([message])
+    writeFiles(data, "acme", new Map([["docs/a.md", "a"]]), { author: "owner", reason: "a doc" })
+    expect(git(data, "acme", ["show", "HEAD:settings.json"]).out).toContain("folderFixture.count")
+    expect([existsSync(gone), text(data, "policy.json")]).toEqual([false, policy])
+  })
+
+  test("a list gone from the folder while its last commit holds it keeps the joined one, and its commit keeps it", () => {
+    const data = filled()
+    const name = GUARD_LISTS[0]
+    const write = (path: string, body: string) =>
+      writeFiles(data, "acme", new Map([[path, body]]), { author: "owner", reason: path })
+    const list = at(data, `acme/lists/${name}.json`)
+    write(`lists/${name}.json`, '["made-up-term"]')
+    deriveRoot(data, ME)
+    const joined = text(data, `hooks/${name}.json`)
+    expect(joined).toContain("made-up-term")
+    rmSync(list)
+    const line = `acme's lists/${name}.json is gone, so the last good list stays in use until it is mended: ${list}`
+    for (let i = 0; i < 2; i++) {
+      deriveRoot(data, ME)
+      expect(text(data, `hooks/${name}.json`)).toBe(joined)
+      expect(unreadFiles(data)).toEqual([line])
+      write("docs/a.md", String(i))
+    }
+    git(data, "acme", ["rm", "-q", "--cached", `lists/${name}.json`])
+    git(data, "acme", ["-c", "user.name=o", "-c", "user.email=o", "commit", "-q", "-m", "x"])
+    deriveRoot(data, ME)
+    expect([unreadFiles(data), text(data, `hooks/${name}.json`).includes("made-up-term")]).toEqual([
+      [],
+      false,
+    ])
+  })
+
+  test("a write that takes the file out itself commits that, and the scope has no settings", () => {
+    const data = filled()
+    const none = new Map([["docs/a.md", "a"]])
+    writeTree(data, "acme", none, { author: "owner", reason: "another tree" })
+    expect(git(data, "acme", ["ls-files"]).out.trim()).toBe("docs/a.md")
+    expect(unreadFiles(data)).toEqual([])
+  })
+
+  test("a write that brings a gone file back commits it", () => {
+    const data = filled()
+    rmSync(at(data, "acme/settings.json"))
+    const back = new Map([["settings.json", '{"folderFixture.count":7}']])
+    writeFiles(data, "acme", back, { author: "owner", reason: "mended" })
+    expect(git(data, "acme", ["show", "HEAD:settings.json"]).out).toBe(back.get("settings.json")!)
+    expect(unreadFiles(data)).toEqual([])
+  })
+
+  // core's files are the checkout's own, so this one runs in a copy of the package beside a made-up core
+  test("core's files are held the same way", () => {
+    const root = join(scratch, "checkout")
+    const core = join(root, "extensions/core")
+    const name = GUARD_LISTS[0]
+    cpSync(join(REPO, "packages/settings/src"), join(root, "packages/settings/src"), {
+      recursive: true,
+    })
+    cpSync(
+      join(REPO, "packages/settings/package.json"),
+      join(root, "packages/settings/package.json"),
+    )
+    symlinkSync(
+      join(REPO, "packages/settings/node_modules"),
+      join(root, "packages/settings/node_modules"),
+    )
+    mkdirSync(join(core, "lists"), { recursive: true })
+    writeFileSync(join(core, "settings.json"), "{}")
+    writeFileSync(join(core, `lists/${name}.json`), '["core-entry"]')
+    for (const args of [
+      ["init", "-q", "-b", "main"],
+      ["add", "extensions"],
+      ["-c", "user.name=o", "-c", "user.email=o", "commit", "-q", "-m", "core"],
+    ])
+      extGit(root, args)
+    const data = filled()
+    const looks = () => {
+      const run = Bun.spawnSync([
+        process.execPath,
+        "-e",
+        `const s = await import(${JSON.stringify(join(root, "packages/settings/src/folder.ts"))})
+const data = ${JSON.stringify(data)}
+s.deriveHooks(data, "${ME}")
+console.log(JSON.stringify({ settings: s.unreadSettings(data)?.message, files: s.unreadFiles(data) }))`,
+      ])
+      expect(run.stderr.toString()).toBe("")
+      return { ...JSON.parse(run.stdout.toString()), joined: file(data, `hooks/${name}.json`) }
+    }
+    expect(looks()).toEqual({ files: [], joined: ["core-entry"] })
+    writeFileSync(join(core, "settings.json"), "{")
+    rmSync(join(core, `lists/${name}.json`))
+    const settings = `core's settings.json does not read, so no setting changes until it is mended: ${join(core, "settings.json")}`
+    expect(looks()).toEqual({
+      files: [
+        settings,
+        `core's lists/${name}.json is gone, so the last good list stays in use until it is mended: ${join(core, `lists/${name}.json`)}`,
+      ],
+      joined: ["core-entry"],
+      settings,
+    })
+  })
+
+  test("one gone whose last commit holds none either is a scope with no settings", () => {
+    const data = filled()
+    writeFiles(data, "beta", new Map([["docs/a.md", "a"]]), { author: "owner", reason: "a doc" })
+    writeFileSync(at(data, "beta/settings.json"), "{}")
+    rmSync(at(data, "beta/settings.json"))
+    expect(unreadFiles(data)).toEqual([])
+    expect(set(data, "folderFixture.count", ME, 2, who("two"))).toMatchObject({ ok: true })
+  })
+
+  test("a scope with no file reads as empty, and so does a machine with none", () => {
+    const data = fresh()
+    expect(listSettings(data).rows).toEqual([])
+    writeFiles(data, ME, new Map([["docs/a.md", "a"]]), { author: "owner", reason: "a doc" })
+    expect(unreadFiles(data)).toEqual([])
+    expect(set(data, "folderFixture.count", ME, 2, who("two"))).toMatchObject({ ok: true })
+    expect(file(data, "policy.json").values).toMatchObject({ "folderFixture.count": 2 })
+  })
+
+  test("another file's write leaves it out of its commit, and takes it again once it reads", () => {
+    const data = filled()
+    const write = (body: string) =>
+      writeFiles(data, ME, new Map([["docs/a.md", body]]), { author: "owner", reason: body })
+    const good = text(data, `${ME}/settings.json`)
+    writeFileSync(at(data, `${ME}/settings.json`), good.slice(0, -3))
+    expect(write("one")).toBeString()
+    expect(write("one")).toBeUndefined()
+    const names = () => git(data, ME, ["show", "--name-only", "--format=", "HEAD"]).out.trim()
+    expect(names()).toBe("docs/a.md")
+    expect(git(data, ME, ["show", "HEAD:settings.json"]).out).toBe(good.trim())
+    writeFileSync(at(data, `${ME}/settings.json`), JSON.stringify({ "folderFixture.count": 7 }))
+    write("two")
+    expect(names()).toBe("docs/a.md\nsettings.json")
+  })
+
+  test("another file's write leaves a list that does not read out of its commit too", () => {
+    const data = filled()
+    const list = `lists/${GUARD_LISTS[0]}.json`
+    const write = (files: [string, string][]) =>
+      writeFiles(data, "acme", new Map(files), { author: "owner", reason: "a write" })
+    write([[list, '["good"]']])
+    writeFileSync(at(data, `acme/${list}`), "[")
+    write([["docs/a.md", "one"]])
+    expect(git(data, "acme", ["show", `HEAD:${list}`]).out).toBe('["good"]')
+    expect(git(data, "acme", ["show", "HEAD:docs/a.md"]).out).toBe("one")
+    writeFileSync(at(data, `acme/${list}`), '["mended"]')
+    write([["docs/a.md", "two"]])
+    expect(git(data, "acme", ["show", `HEAD:${list}`]).out).toBe('["mended"]')
+  })
+
+  test("unreadFiles names each settings file and list that does not read", () => {
+    const data = filled()
+    expect(unreadFiles(data)).toEqual([])
+    writeFileSync(at(data, "acme/settings.json"), "{")
+    mkdirSync(at(data, `${ME}/lists`), { recursive: true })
+    writeFileSync(at(data, `${ME}/lists/${GUARD_LISTS[0]}.json`), "[")
+    const list = at(data, `${ME}/lists/${GUARD_LISTS[0]}.json`)
+    expect(unreadFiles(data)).toEqual([
+      says(data, "acme"),
+      `${ME}'s lists/${GUARD_LISTS[0]}.json does not read, so the last good list stays in use until it is mended: ${list}`,
+    ])
   })
 })

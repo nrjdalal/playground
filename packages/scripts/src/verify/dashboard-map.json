@@ -4,7 +4,6 @@
     {
       "api": [
         "WS /api/v1/ws",
-        "GET /api/v1/board",
         "GET /api/v1/agents",
         "GET /api/v1/ops",
         "GET /api/v1/system",
@@ -65,7 +64,7 @@
         "An Inbox answer that did not reach its poster stays in the list and its count, its result reading Send failed, Lost, or Send unconfirmed, with the reason above a footer whose left end holds Retry, which sends it again, or for Send unconfirmed Check it for me, and whose right end holds Dismiss, then Reply; one the session holds reads Queued until it is delivered, and offers Retry once stuck queued past 11 minutes.",
         "An Inbox decision, except a secret ask, previews exactly what Approve does (an extension accept, the extensions' first clone on a new machine, a change to your apps, a System Settings pane for a macOS permission, a guard setting, an own account change or a step run as root through your computer's password window, which the Dashboard carries out itself, a Slack message, a ship of canary, a new Linear ticket, a delete, a schema, a budget, or a plain ask saying what its poster does) over its options, picked by click or number key then sent with Send: Approve and Deny in muted green and red for a yes or no, or lettered A to E then None of these for real alternatives, then an optional comment box that goes with whatever he answers, and on the right Archive, which keeps it out of the list unanswered (to the Archive tab, under More), Later and Reply.",
         "An Inbox decision's plain ask labels its own options, one line each: one and a Deny label for a yes or no, or 2 to 5 lettered A to E, or a questions list of 2 to 20 the card asks one at a time with a progress bar and Previous and Next, and once answered its card names the option picked, each question's pick for a questions list.",
-        "An Inbox draft is its Slack message or Linear comment, editable in place, over Send, Draft (a Slack draft alone: its poster saves it in Slack's Drafts & Sent) and Discard, its meta line naming which from its link and linking the thread it replies in as Open thread.",
+        "An Inbox draft is the message it sends, editable in place, over Send, Draft (a Slack draft alone: its poster saves it in Slack's Drafts & Sent) and Discard, its band naming what it is with its icon (Slack draft, Linear comment, Mail draft, WhatsApp draft or Draft) and its place line linking where it goes, as Open thread for Slack and Linear, else as Open.",
         "An Inbox item keeps its place while the list is open: one that arrives waits behind a pill at the top (1 new update), which puts what waits on top under any pinned card, newest first, as the list glides down, and scrolls to the first of it; opening a card any way (its #iN, a sidebar row, the Inbox square, the pill) shows its tab, unfolds it, scrolls the list to it past any pinned card and tints it blue a moment; and a card that moved under him (another left for Done, or the pill was taken) pauses its buttons for 1 second.",
         "An Inbox secret ask names its key and where its value goes (a Vercel project and its environments, or an item in this computer's secret store) over a masked field and Submit, which hands the value to that place and keeps it nowhere, and a comment box that Reply alone sends, refusing words equal to what the field holds, then reads only Provided with each environment's mark (✓, or ✗ with its line), or saved.",
         "An Inbox update is an outcome, bold with a dot while unread, and a click on its title, the link above it, its tick or its Dismiss marks it read.",
@@ -85,7 +84,7 @@
         "The second dispatcher's chat (PLAYGROUND_DISPATCHER_SECONDARY, the primary's name plus -2 by default, dispatcher-2), while one is started, opened from its own row in the sidebar's header: its own view with the composer under its steps, named by its label as the primary's is (Message Bravo), with the aside of any session's view beside it: the Inbox, Playground's chat and its Pages.",
         "Under the steps of every chat, with or without a composer, the Checkpoint bar, one row that stays from first paint: on the left that the session waits on a picker, else how many messages are on their way; on the right Scroll to end while there is more below, up and down arrows to his previous and next message (Alt+Up and Alt+Down), and the Watching / Reading toggle. Watching plays the stream at reading speed, resting at each new message and reading how far behind it is; Reading moves only by his hand and counts what arrived below. His scroll up turns Reading, his own scroll to the end or a click turns Watching, and each chat remembers its mode in this browser.",
         "While a tunnel is set, a signed-out browser shows one line and Send me a sign-in link (POST /api/v1/tunnel/send-link), which opens a one-time link in that machine's default browser, in place of first run's checks.",
-        "With ?worker=, that session's own view, read-only but for probe-sdk's and the Assistant's, with no header (its label is the page's heading for screen readers alone): its steps as they happen, from the top of the page (what it was asked, then each turn of its own as one message: what it said, its thinking closed to a Thought row, each tool call closed to one row that opens to its input and what it returned (a spinner and its name shimmering while it runs, a warning icon and red when it failed), and a subagent's run as a Task that opens to the subagent's own steps and its report; every agent named by its label, each message headed by its sender and the time it was sent, such as You · 7:37 PM, and keeping its line breaks; a link opens on click with no pop-up, another site's in a new tab, and only http and https links open) with what waits on you inside them: each prompt it waits on as a card where it was asked: a picker answered with its options or the person's own words, a permission request with the tool's whole input and Allow once or Deny, a plan with its text and Start it or Send it back with a note; permission and plan cards are read-only, pointing to the session's terminal (a hosted session's saying it is refused after 10 minutes), while approvals are off (PLAYGROUND_APPROVALS_ENABLED), and only refusing is offered when not all of one could be shown."
+        "With ?worker=, that session's own view, with the composer under its steps, or one line saying why the session takes no message (it ended while its view was open, with the words typed there kept under the line, it runs on another machine, or another live session has its name), with no header (its label is the page's heading for screen readers alone): its steps as they happen, from the top of the page (what it was asked, then each turn of its own as one message: what it said, its thinking closed to a Thought row, each tool call closed to one row that opens to its input and what it returned (a spinner and its name shimmering while it runs, a warning icon and red when it failed), and a subagent's run as a Task that opens to the subagent's own steps and its report; every agent named by its label, each message headed by its sender and the time it was sent, such as You · 7:37 PM, and keeping its line breaks; a link opens on click with no pop-up, another site's in a new tab, and only http and https links open) with what waits on you inside them: each prompt it waits on as a card where it was asked: a picker answered with its options or the person's own words, a permission request with the tool's whole input and Allow once or Deny, a plan with its text and Start it or Send it back with a note; permission and plan cards are read-only, pointing to the session's terminal (a hosted session's saying it is refused after 10 minutes), while approvals are off (PLAYGROUND_APPROVALS_ENABLED), and only refusing is offered when not all of one could be shown."
       ],
       "title": "Dashboard"
     },
@@ -95,7 +94,7 @@
       "reach": ["Its URL alone: the aside's app squares and its Apps tab list the same apps"],
       "route": "/dashboard/apps",
       "shows": [
-        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
+        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then Vault and WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
         "One row per app web/next/src/lib/apps.ts lists, with its one-line description and when it last reported (the plan's grooming, the newest preview); a row opens the app."
       ],
       "title": "Apps"
@@ -119,7 +118,7 @@
         "404 while CHANGELOG_ENABLED is false.",
         "An aside with the picked change in full: its line, kind, time and link, what changed as a few short lines of Markdown, and its before and after screenshots, served by our own API.",
         "Below the owner rung, a lock.",
-        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
+        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then Vault and WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
         "Half and half (a resizable split), the changes grouped by version, each version one accordion row (its icon, name, date and count, the newest open, the rest folded, every version a search or filter leaves open), Not shipped yet on top, then each version on main newest first with its date and count, a version the search or filter leaves empty hidden whole (No changes match with Clear filters when none is left), each change its kind's icon inline before its one plain line (a dot when it arrived since this viewer's last look) and its date.",
         "On a phone the aside is a bottom drawer, which a link's ?entry= opens on first load and closing it drops.",
         "Opening the page marks every change it shows read for this viewer, except verify's own visit.",
@@ -144,7 +143,7 @@
       "route": "/dashboard/apps/plan",
       "shows": [
         "Below the owner rung, a lock.",
-        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
+        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then Vault and WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
         "Board (?view=board) shows the same plan as columns: a Queued column per lane (Easy, Medium, Hard) with each item's title and pull request, its What you get line, and its worker, lane, estimate and status, then In flight, In review and Done today, each with its count.",
         "Every agent is named by its label and links to its view while its session is live.",
         "In three tabs. Report, which opens first, is the ops report the ops-report job writes to ops/report.json in the data folder, in plain words: Now, one line per lane (its worker, the item in flight, else whether the worker is busy, down or free and the lane's next one, the worker's status in the Dashboard's words, the pull request and the estimate, over the item's What you get line).",
@@ -179,7 +178,7 @@
       "shows": [
         "Any file that looks like a preview but is not shown (a symlink, a hard link, a bad name, too large), named in a notice.",
         "Below the owner rung, a lock.",
-        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
+        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then Vault and WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
         "Its subtitle counts the previews and topics and says when the newest arrived.",
         "One section per topic, newest first, each a grid of cards: the image, or the HTML page live in a frame sandboxed to allow nothing (no script, no same-origin), so its CSS motion plays; the file's name, its caption from a .txt of the same name and when it changed, and a button that opens it alone in a new tab.",
         "One toolbar row of a Topic filter and Refresh.",
@@ -197,7 +196,7 @@
         "A table of the usage windows the usage job writes (the 5-hour window and the week, each with its share used and a forecast at the burn since it opened: when it runs out and whether that comes before it resets).",
         "Any part that did not read or price, named in a notice; the page is read-only.",
         "Below the owner rung, a lock.",
-        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
+        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then Vault and WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
         "Each table's number columns sort.",
         "For Today or Last 7 days, tables of spend by agent (each session counted toward the one it was started from), the costliest sessions and spend by model (one with no price marked so).",
         "GLM credit windows under the usage windows, one line per window with its used credits of the cap and reset time, can't read for a window the file lacks, and one line naming the job's command where there is no file.",
@@ -206,6 +205,33 @@
         "The hourly burn over the last 24 hours as a bar chart."
       ],
       "title": "Usage"
+    },
+    {
+      "api": [
+        "GET /api/v1/locked-copy",
+        "GET /api/v1/vault",
+        "POST /api/v1/locked-copy/lock",
+        "POST /api/v1/locked-copy/prove",
+        "POST /api/v1/vault/details",
+        "POST /api/v1/vault/reveal"
+      ],
+      "heading": "Vault",
+      "reach": [
+        "Aside: the Vault square opens the app beside the page",
+        "Apps home: the Vault row"
+      ],
+      "route": "/dashboard/apps/vault",
+      "shows": [
+        "Below the owner rung, a lock.",
+        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then Vault and WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
+        "On a Mac, whose secrets sit in its Keychain, a line saying there is no list yet, in place of the list.",
+        "On a stack that reads this machine, this computer's own secret store; on any other a made-up one, and off a fixture the agent sign-in refused.",
+        "The folders on the left with their counts (a menu beside the search where there is no room), the kinds All, Logins, API keys and Notes over the list, and a search.",
+        "The foot's line: when the last backup was made, or what about it needs you; it opens the backup, with what stays out, a new recovery key (dots until Show, with Download and Copy) and its check, typed, pasted or from the chosen file.",
+        "The list by folder, each item with its name and username or kind, and a menu on hover that copies its username or a value.",
+        "The open item beside the list, or on a page of its own with a back arrow on a phone: its website, username and values (Production, Preview and Development for an API key that has them, Not set for one it lacks), each value dots until Show, its notes, a login's API keys and an API key's login, when it changed, and Edit, which sets all but its value."
+      ],
+      "title": "Vault"
     },
     {
       "api": ["GET /api/v1/apps/whatsapp/chat", "POST /api/v1/apps/whatsapp/sandbox"],
@@ -218,7 +244,7 @@
       "shows": [
         "A toggle at the top, Live or Sandbox, Live first; the phone's header names which one shows (Live, read-only, or Sandbox, made-up cards).",
         "Below the owner rung, a lock.",
-        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
+        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then Vault and WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
         "In Live, a phone-sized mirror of the chat between Playground's WhatsApp number and yours, read again every 2 seconds and read-only: Playground's name, the pinned message, each day's messages under its day, Playground's on the left and yours on the right, each with its time, Edited and its reactions, Playground's with two ticks once your phone has it, a quote naming whose message it quotes, a poll with each option's votes and bar and your pick filled, a file as its kind, name and size, a location as its name and coordinates, a deleted message as deleted, and a footer saying it only shows.",
         "In Sandbox, one made-up card of each kind Playground sends, the same on every stack, with a line saying nothing there reaches your phone, your Inbox or an agent: a poll's options press (one pick votes at once, several go together with Vote), a button beside each of Playground's messages quotes it, a field at the bottom sends a reply, and Start over deals the cards again.",
         "On a stack that reads this machine, ops-wa's own chat record, refused unless it is a regular file of yours alone with mode 600; on a hosted stack an empty chat; and off a fixture the agent sign-in refused."
@@ -235,7 +261,7 @@
       "route": "/dashboard/sessions",
       "shows": [
         "Below the owner rung, a lock.",
-        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
+        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then Vault and WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
         "Every Claude Code session the dashboard's database holds, live and past, newest activity first: the session (its label, linking to its page), its task (or, while searching, the line of its log that matched), kind (interactive, headless, subagent or fork), status (Working, Idle or Live while it runs, Ended after, a dash for a subagent or fork, which Claude Code's registry cannot see), last activity, line count and cost.",
         "Name, shown only while the URL names one (?session=<name>), keeps to the sessions of that exact name; clearing it lists every session again.",
         "Search matches a name, task, title or id, or any word of a session's log; Kind filters."
@@ -255,7 +281,7 @@
         "Below its facts, the sessions it started.",
         "Below the owner rung, a lock.",
         "Below the sessions it started, its log, newest page last with Load older above it on a Checkpoint line (The start of the session once it is reached), showing what was asked, said and done, and with Every line on, tool output, thinking and the hook, system and bookkeeping lines too.",
-        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
+        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then Vault and WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
         "One session from the dashboard's database, headed by its label and task: its kind, status, start, how it began, last activity, model, directory, branch, tokens, cost, the session that started it and its pull requests."
       ],
       "title": "Session"
@@ -283,9 +309,6 @@
         "DELETE /api/v1/accounts/claude/setup/:id",
         "POST /api/v1/accounts/claude/setup/:id/code",
         "POST /api/v1/accounts/claude/open-private",
-        "GET /api/v1/remote",
-        "POST /api/v1/remote/approve",
-        "POST /api/v1/remote/revoke",
         "GET /api/v1/dashboard/dispatcher/switch",
         "POST /api/v1/dashboard/dispatcher/switch",
         "POST /api/v1/ops/restore"
@@ -298,12 +321,11 @@
       "shows": [
         "Accounts: every Claude and GLM account the factory spends, each with its provider, email or label and whether its token is kept, with Add account (Claude in three steps: open sign-in, which opens in a new window on a fresh profile of the browser the button names, or, with no such browser, shows the link to copy; sign in with the account to add; paste the code with its email and an optional label, the toast saying when the account was not confirmed, and a sign-in for another account or a token Claude refuses shown as refused; GLM by its label and the pasted API key; a token goes to this computer's secret store and is never shown again, and an account listed with no token kept takes one the same way, and a refusal shows in the dialog) and Remove on each, which takes out its row and its token; before the settings are set up, Your settings aren't set up yet with Set up settings, which names the private GitHub repo in a confirm, sets it up and turns Add account on with no reload.",
         "Below the owner rung, a lock.",
-        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
+        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then Vault and WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
         "Extensions: every extension in the order sessions read them, first wins, each a card with its place, name and repo, its Linked to chips (an org, or everywhere) with a cross on each but the login's and + org, its skills, rules and lists counted and when it last synced, dragged by its handle (or Space and the arrows) into a new order, and a menu: Sync now, Open on GitHub, Why… (which extension a session in a repo of an org takes a skill from, and the copies it hides) and Remove (not on the login's, its folder kept); core last, locked, built into Playground; Add extension (a name, a repo or the login's playground-<name>, and its links), which checks GitHub as you type (repo is private and has skills/ with its count, or the repo will be created, private) and names a repo not on GitHub yet in a confirm before it is made; before the settings are set up, the same Set up settings step as Accounts, and a read that fails says Extensions could not be read; below them, Bundled with Playground: each extension Playground ships under extensions/ (Slack today), off until its switch turns it on, read after your extensions and before core, shown once the settings are set up.",
         "Harness: a card each for Claude Code and Codex, the same as first run's (GET /api/v1/onboard/harnesses), its radio on harness.alpha, and Switch Alpha once another card is picked and reads Installed and Signed in (and Trusted, for Claude Code), behind a confirm: it starts Alpha on it when none runs, or sends the running Alpha a message in your chat through the outbox asking for its handoff, closes it once the handoff is written and starts it again on the new harness from it, saving harness.alpha once it has started, the step it is on or why it stopped showing under the cards.",
         "Jobs: every ops job, what it does, when it runs and whether your settings set it, with a switch that turns it on or off and a job's config to edit; on the ops-restore row, Restore now, which puts back a main checkout whose guards are gone, with the job on or off, and says under the button what it restored, that every guard is in place so nothing was, or the step it stopped at.",
         "Privacy: Names you go by (owner.names: your first name and handles, lowercase, separated by commas) and Private archive repository (factory.archiveRepo, as owner/name), each read from its setting into its field, with Save, which writes each field that holds a value and each one you cleared at your login's scope, so it also rebuilds a settings file a guard could not read, and says Privacy saved, or Nothing to save when both stay empty, with each one-word name and the tracked files the trace count finds it in under Names you go by; a value its setting's schema refuses shows under its field; before the settings are set up, the same Set up settings step as Accounts, and a read that fails says Privacy could not be read.",
-        "Remote: on this Mac, the pair request a browser sent from the hosted Yard, with its login, its key's fingerprint and when it asked, and Approve, which pairs that key in place of any paired before; the paired browser key, with its fingerprint, login and when it was paired, and Revoke, which asks first; with neither, No browser key paired; under them, the last 20 writes from Yard the paired key signed, each with when, its status, the key's fingerprint and its route. On the hosted Yard, this browser's own key with its fingerprint, and Pair, which sends its public half to the Mac and says which fingerprint to approve there.",
         "Templates: the templates the sidebar's plus starts a session from (sessions.templates), each with its label, whether it is a default, an edited default, one you added or a new default (one Playground added after the list was saved), its kind, backend or model, effort, account and brief, and Edit on each but a new default, Reset on an edited default, Remove on an added one and Add on a new default, each Reset and Remove confirmed first and Add written at once; Add template and Edit open one form of its label (an added one's alone; a default keeps its name), kind, backend, and on Claude its model, effort and account (Default, or a Claude account Accounts lists), and its brief; a save writes the whole list through the settings write path, a list of the defaults alone resets the setting, a save that changes nothing writes nothing, and a refusal (a brief that is no file name, an account usage.accounts does not name) shows beside its field; the picker's Edit templates opens it at #templates; before the settings are set up, every action is off.",
         "Things to fix: each check first run finds missing on this Mac, or optional with a fix the app runs (portless's Set up the web address or Trust the certificate, or on Linux the Certificate row's Trust it in Firefox), read live whatever the done mark says (GET /api/v1/onboard/checks?live=1, the onboard router's, outside the owner rung), with why and the button that fixes it, and Re-check; shown only while it lists one, so a Mac with nothing to fix shows nothing here."
       ],
@@ -312,7 +334,6 @@
     {
       "api": [
         "WS /api/v1/ws",
-        "GET /api/v1/board",
         "GET /api/v1/agents",
         "GET /api/v1/ops",
         "GET /api/v1/system",
@@ -325,7 +346,7 @@
       "route": "/dashboard/system",
       "shows": [
         "Below the owner rung, a lock.",
-        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
+        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then Vault and WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
         "Needs you, the dispatchers alone: each one's Feed prompts, named by its label (Alpha, Bravo), and what needs you in the first one's Inbox (each count linked to its first card: the newest Inbox item, else the oldest prompt), and the first stopped on a prompt the cards do not hold.",
         "Next up, the roster's backlog still waiting, fixes first, then your own asks, then the rest.",
         "Paused, the scripts jobs.json pauses on purpose (its plain name, what it does, when it runs, last beat), muted, shown only when one is.",
@@ -349,29 +370,11 @@
         "A reply box under the messages, its own draft kept apart from the full chat's, whose message goes to Playground and is routed to this thread once its transcript holds it, showing under the messages as on its way until then.",
         "Back to chat in its header opens the full chat, where every message stays in time order; the browser's Back works too.",
         "Below the owner rung, a lock.",
-        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
+        "Beside the page, the aside window drawn once for every dashboard page, in half-and-half panes the divider resizes, its size and picked tab kept from page to page: the Inbox and dispatcher's own chat and composer (Chat), as on /dashboard, then a square for each app you show (Changelog with its unread count, then Vault and WhatsApp; Plan, Previews and Usage are parked off the bar), each opening that app in the aside, then Apps, which shows, hides and orders them in this browser, then a Settings square that opens /dashboard/settings; on a phone the page's own tab first, then the same squares, in one bar at the bottom that scrolls sideways when they outgrow it.",
         "One thread on its own, headed by its title and how many messages it holds: You asked, its first message when it is yours; then Unread (n), the messages others wrote since it was last read; then the rest, your replies included, folded under Full history; then what lands while it is open; each shown as the chat shows it.",
         "Opening it marks the thread read, while what was unread stays under Unread until the view is left."
       ],
       "title": "Thread"
-    },
-    {
-      "api": [
-        "GET /api/v1/yard/channels",
-        "GET /api/v1/yard/channels/:id/messages",
-        "POST /api/v1/yard/channels/:id/messages",
-        "POST /api/v1/yard/channels/:id/read",
-        "GET /api/v1/yard/me"
-      ],
-      "reach": ["Sidebar Channels or Direct messages: a row opens /dashboard/yard/<id>"],
-      "route": "/dashboard/yard/[id]",
-      "shows": [
-        "A composer under the messages, Playground's box at its sizes with the message's kind in place of the session's mode.",
-        "Each message as untrusted data through the transcript renderer, links shown and opened only on a click, images from elsewhere unloaded, behind its from line: the sender's GitHub login, the device it came from and its kind tag (none for a plain text message); a leading [thread:<id>] reads as written. Your own posts, by GET /api/v1/yard/me, sit on the right in the chat's bubble with the from line for screen readers alone, and every other member's on the left, laid out as the chat is.",
-        "One Yard channel or direct message, headed by #name or the other member's login and its topic; opening it marks it read.",
-        "Your own tier-two post waiting for your approval says so, to approve on Yard's web; a denied one stays, seen by you alone."
-      ],
-      "title": "Yard channel"
     }
   ],
   "sidebar": [
@@ -381,15 +384,7 @@
     },
     {
       "label": "Threads",
-      "shows": "The nav's first group, under the header's dispatcher rows and above Yard's groups and the session groups, its word the toggle that opens and closes it beside its pager, kept across reloads as every group's: your threads from GET /api/v1/threads, five to a page, pinned first, then the newest update; absent with no threads, and on the collapsed rail each row its thread icon alone. Past five, the pager beside the label holds an arrow each side of the page number and a short last page keeps five rows' height. Each row a thread's icon (RiChatThreadLine), then its title, cut at its end, its full title as its tooltip, and its unread count as a badge, none once all are read; a click opens the thread's own view at /dashboard/threads/<id>, which marks it read. A row's menu takes the badge's place on hover and focus: Mark as read or unread, Rename, Pin or Unpin, and Archive, each through PATCH /api/v1/threads/:id. Owner rung only."
-    },
-    {
-      "label": "Channels",
-      "shows": "After Threads, above Orchestrators until its label moves it as every group's below Threads moves (dragged, or Move up and Move down in its menu, kept in this browser per account), the nav waiting up to 1 second for its first read so its arrival moves no row: the Yard channels you belong to, from GET /api/v1/yard/channels, in the API's order, its label the toggle that opens and closes it, open to start and kept across reloads as every group's; absent with none, and both Yard groups absent on a stack with no Yard. Each row a # icon (RiHashtag), then the bare name, the icon its one hash, cut at its end, #name as its tooltip, and its unread count as a badge, 99+ past 99, in the mention colour while any names you, none once read; a click opens /dashboard/yard/<id>, which marks it read. Owner rung only."
-    },
-    {
-      "label": "Direct messages",
-      "shows": "After Channels, above Orchestrators until moved as Channels is: your Yard direct messages, each row a person icon (RiUserLine) and the other member's GitHub login, with the same toggle, badge and click as Channels. Owner rung only."
+      "shows": "The nav's first group, under the header's dispatcher rows and above the session groups, its word the toggle that opens and closes it beside its pager, kept across reloads as every group's: your threads from GET /api/v1/threads, five to a page, pinned first, then the newest update; absent with no threads, and on the collapsed rail each row its thread icon alone. Past five, the pager beside the label holds an arrow each side of the page number and a short last page keeps five rows' height. Each row a thread's icon (RiChatThreadLine), then its title, cut at its end, its full title as its tooltip, and its unread count as a badge, none once all are read; a click opens the thread's own view at /dashboard/threads/<id>, which marks it read. A row's menu takes the badge's place on hover and focus: Mark as read or unread, Rename, Pin or Unpin, and Archive, each through PATCH /api/v1/threads/:id. Owner rung only."
     },
     {
       "label": "Orchestrators",
@@ -405,7 +400,7 @@
     },
     {
       "label": "Scripts",
-      "shows": "The ops jobs Ops runs as scripts with no session, one for each ops-*.json heartbeat file or job ops/jobs.json lists but a job Playground no longer ships, A to Z, collapsed until its label is clicked and kept as you left it across reloads, a Failing or Down one still shown, in red, under the collapsed label, and any job jobs.json marks disabled (paused) left out: each its plain name over Script, its state, when it runs and the model it calls when jobs.json marks it callsModel (its name, or AI when none is named; Calls <model> on hover and to screen readers), red while it is Failing or Down and muted while Running, Restarting (ops-restart just stopped it) or Waiting (nothing to read yet, as ops-usage before any Claude account), in a 32px row whose second line cuts from its end, never the state (Dashboard updates over Script · Running · every hour), its hover giving its job id, what it does, its reason, its last beat and a schedule its heartbeat disagrees with, opening nothing. Its label ends with how many scripts it lists, the paused ones left out (Scripts 14). Owner rung only."
+      "shows": "The ops jobs Ops runs as scripts with no session, one for each ops-*.json heartbeat file or job ops/jobs.json lists but a job Playground no longer ships, A to Z, collapsed until its label is clicked and kept as you left it across reloads, a Failing or Down one still shown, in red, under the collapsed label, and any job jobs.json marks disabled (paused) left out: each its plain name over Script, its state, when it runs and the model it calls when jobs.json marks it callsModel (its name, or AI when none is named; Calls <model> on hover and to screen readers), red while it is Failing or Down and muted while Running, Restarting (ops-restart just stopped it) or Waiting (nothing to read yet, as ops-usage before any Claude account, or no answer from another machine, as ops-mac-tunnel while it sleeps), in a 32px row whose second line cuts from its end, never the state (Dashboard updates over Script · Running · every hour), its hover giving its job id, what it does, its reason, its last beat and a schedule its heartbeat disagrees with, opening nothing. Its label ends with how many scripts it lists, the paused ones left out (Scripts 14). Owner rung only."
     },
     {
       "label": "Other",
@@ -424,10 +419,6 @@
     {
       "route": "GET /api/v1/apps/whatsapp/files/:name",
       "use": "An image or a PDF the WhatsApp chat names, from ops-wa's media and outbox folders alone, for the WhatsApp app's file bubbles to draw once they show one; the agent sign-in reads it on a fixture stack alone."
-    },
-    {
-      "route": "GET /api/v1/dashboard/dispatcher/log",
-      "use": "A page of the live dispatcher's own log after a seq, which this Mac answers through the relay for a bot on yard.logReaders alone (BOT_GETS), redacted before it leaves, so a bot the owner lets read the log reads it from Yard."
     },
     {
       "route": "GET /api/v1/ext/items",

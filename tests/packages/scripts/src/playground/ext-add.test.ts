@@ -42,7 +42,10 @@ const fixture = async ({ visibility = "PRIVATE" } = {}) => {
     if (verb === "view")
       return repos.has(slug)
         ? { code: 0, out: `${slug.endsWith(ME) ? "PRIVATE" : visibility} ${repos.get(slug)}\n` }
-        : { code: 1, out: "" }
+        : {
+            code: 1,
+            out: `GraphQL: Could not resolve to a Repository with the name '${slug}'. (repository)\n`,
+          }
     if (verb === "create")
       return repos.has(slug) ? { code: 1, out: "exists" } : (bare(slug), { code: 0, out: "" })
     return { code: 0, out: "" }
@@ -141,6 +144,15 @@ test("with no yes, add creates nothing on GitHub and writes nothing here", async
     `playground ext add will create ${SLUG} on GitHub, private, with issues, wiki and projects off. Create it? [y/N]`,
   ])
   expect(created(calls)).toHaveLength(1)
+  expect(existsSync(scopeDir(data, ORG))).toBe(false)
+})
+
+test("add over a settings file that does not read makes no repository and no folder", async () => {
+  const { calls, data, run } = await fixture()
+  const before = created(calls).length
+  writeFileSync(join(scopeDir(data, ME), "settings.json"), "{")
+  await expect(extAdd(data, ORG, `${ORG}/shared`, run, YES)).rejects.toThrow("does not read")
+  expect(created(calls)).toHaveLength(before)
   expect(existsSync(scopeDir(data, ORG))).toBe(false)
 })
 

@@ -1,17 +1,23 @@
 import { describe, expect, test } from "bun:test"
 import {
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { LIMITS } from "../../../../../packages/safe-delete/src"
 import { run as realRun } from "../../../../../packages/scripts/src/ops-job/job"
 import {
   missingGuards,
@@ -420,12 +426,409 @@ describe("ops-restore puts back a tracked file modified in the main checkout (#1
     writeFileSync(join(m.main, "new.txt"), "new\n")
     writeFileSync(join(m.main, "added.txt"), "added\n")
     await git(m.main, "add", "added.txt")
+    writeFileSync(join(m.main, "again.txt"), "one\n")
+    await git(m.main, "add", "again.txt")
+    writeFileSync(join(m.main, "again.txt"), "two\n")
+    writeFileSync(join(m.main, "later.txt"), "later\n")
+    await git(m.main, "add", "-N", "later.txt")
     const beat = restoreBeat({ guards: GUARDS, main: m.main, roots: rootsOf(m), upkeep: noUpkeep })
     await beat(m.ctx(T0))
     await beat(m.ctx(later(300_000)))
-    expect(await git(m.main, "status", "--porcelain")).toBe("A  added.txt\n?? new.txt\n")
+    expect(await git(m.main, "status", "--porcelain")).toBe(
+      "A  added.txt\nAM again.txt\n A later.txt\n?? new.txt\n",
+    )
     expect(await logOf(m.ops)).toEqual([])
     expect(existsSync(join(m.root, "data", "trash"))).toBe(false)
+  })
+
+  const WHO = ["-c", "user.name=t", "-c", "user.email=t@t"]
+  const statusOf = (main: string) =>
+    git(main, "status", "--porcelain", "--untracked-files=no", "--no-renames")
+  const link = (main: string, to: string, name = "README.md") => {
+    rmSync(join(main, name))
+    symlinkSync(to, join(main, name))
+  }
+  const trashedAt = (line: string) =>
+    /in the trash at (.+) \(playground rm --restore /.exec(line)![1]!
+
+  for (const code of [" T", "T "])
+    test(`a file whose type changed (${JSON.stringify(code)}) comes back as HEAD's copy`, async () => {
+      const m = await machine()
+      link(m.main, "scripts")
+      if (code === "T ") await git(m.main, "add", "README.md")
+      expect(await statusOf(m.main)).toBe(`${code} README.md\n`)
+      const beat = restoreBeat({
+        guards: GUARDS,
+        main: m.main,
+        roots: rootsOf(m),
+        upkeep: noUpkeep,
+      })
+      await beat(m.ctx(T0))
+      expect(await statusOf(m.main)).toBe(`${code} README.md\n`)
+      await beat(m.ctx(later(300_000)))
+      expect(lstatSync(join(m.main, "README.md")).isFile()).toBe(true)
+      expect(readme(m.main)).toBe("origin\n")
+      expect(await git(m.main, "status", "--porcelain")).toBe("")
+      expect(await logOf(m.ops)).toEqual([expect.stringContaining("restored README.md from HEAD")])
+    })
+
+  const twiceChanged = async (m: { main: string }, code: string) => {
+    if (code[0] === "T") link(m.main, "staged-target")
+    else writeFileSync(join(m.main, "README.md"), "staged\n")
+    await git(m.main, "add", "README.md")
+    rmSync(join(m.main, "README.md"))
+    if (code === "MT") symlinkSync("disk-target", join(m.main, "README.md"))
+    else writeFileSync(join(m.main, "README.md"), "disk\n")
+    expect(await statusOf(m.main)).toBe(`${code} README.md\n`)
+  }
+  for (const code of ["MM", "MT", "TT"])
+    test(`a file staged and then changed again (${code}) comes back, both of its copies in the trash`, async () => {
+      const m = await machine()
+      await twiceChanged(m, code)
+      const beat = restoreBeat({
+        guards: GUARDS,
+        main: m.main,
+        roots: rootsOf(m),
+        upkeep: noUpkeep,
+      })
+      await beat(m.ctx(T0))
+      await beat(m.ctx(later(300_000)))
+      expect(readme(m.main)).toBe("origin\n")
+      expect(await git(m.main, "status", "--porcelain")).toBe("")
+      const lines = await logOf(m.ops)
+      expect(lines).toHaveLength(1)
+      const [, disk, staged] = /in the trash at (\S+), its staged one at (\S+) \(/.exec(lines[0]!)!
+      if (code === "MT") expect(readlinkSync(disk!)).toBe("disk-target")
+      else expect(readFileSync(disk!, "utf8")).toBe("disk\n")
+      if (code === "TT") expect(readlinkSync(staged!)).toBe("staged-target")
+      else expect(readFileSync(staged!, "utf8")).toBe("staged\n")
+    })
+
+  test("a staged copy git cannot write ends the look, the file as it is", async () => {
+    const m = await machine({ "checkout-index": { code: 1, out: "error: no space\n" } })
+    await twiceChanged(m, "MM")
+    const beat = restoreBeat({ guards: GUARDS, main: m.main, roots: rootsOf(m), upkeep: noUpkeep })
+    await beat(m.ctx(T0))
+    await expect(beat(m.ctx(later(300_000)))).rejects.toThrow(
+      "git could not copy the staged versions: error: no space",
+    )
+    expect(await statusOf(m.main)).toBe("MM README.md\n")
+    expect(readme(m.main)).toBe("disk\n")
+  })
+
+  for (const what of ["git cannot write", "the trash refuses"])
+    test(`copies ${what} leave no folder at any look, and the next good look puts a link back`, async () => {
+      const answers: Parameters<typeof machine>[0] = {}
+      const m = await machine(answers)
+      await twiceChanged(m, "MT")
+      const folders = () => readdirSync(join(m.root, "data", "scratch", "ops-restore"))
+      const beat = restoreBeat({
+        guards: GUARDS,
+        main: m.main,
+        roots: rootsOf(m),
+        upkeep: noUpkeep,
+      })
+      await beat(m.ctx(T0))
+      if (what === "git cannot write") answers["checkout-index"] = { code: 1, out: "no space\n" }
+      else {
+        // the trash takes so many moves a minute, and these fill it until a minute after the last failed look
+        const last = later(900_000).toISOString()
+        const batch = `${last.replace(/[-:]|\.\d{3}/g, "")}-ops-restore`
+        const full = `${JSON.stringify({ at: last })}\n`.repeat(LIMITS.perMinute)
+        await Bun.write(join(m.root, "data", "trash", batch, "manifest.jsonl"), full)
+      }
+      for (const at of [1, 2, 3]) {
+        await beat(m.ctx(later(at * 300_000))).catch(() => {})
+        expect(folders()).toEqual([])
+      }
+      expect(await statusOf(m.main)).toBe("MT README.md\n")
+      delete answers["checkout-index"]
+      await beat(m.ctx(later(1_200_000)))
+      expect(readme(m.main)).toBe("origin\n")
+      expect(folders()).toEqual([])
+      expect((await logOf(m.ops)).at(-1)).toContain("restored README.md from HEAD; its stray copy")
+    })
+
+  for (const what of ["a pipe in a file's place", "a file the job cannot read"])
+    test(`${what} stays as it is with one log line, and the other files come back`, async () => {
+      const m = await machine()
+      const path = join(m.main, "README.md")
+      if (what === "a pipe in a file's place") {
+        rmSync(path)
+        await realRun(["mkfifo", path])
+      } else {
+        writeFileSync(path, "stray words\n")
+        chmodSync(path, 0)
+      }
+      const guard = join(m.main, "scripts/hooks/bundled/no-stash.js")
+      writeFileSync(guard, "stray\n")
+      const beat = restoreBeat({
+        guards: GUARDS,
+        main: m.main,
+        roots: rootsOf(m),
+        upkeep: noUpkeep,
+      })
+      for (const at of [0, 300_000, 600_000]) await beat(m.ctx(later(at)))
+      expect(readFileSync(guard, "utf8")).toBe("")
+      expect(await statusOf(m.main)).toBe(" M README.md\n")
+      expect((await logOf(m.ops)).toSorted()).toEqual([
+        expect.stringMatching(/ left README\.md \(M\) as it is$/),
+        expect.stringContaining("restored scripts/hooks/bundled/no-stash.js from HEAD"),
+      ])
+    })
+
+  test("a look whose git status fails changes nothing, and the next names no file twice", async () => {
+    const m = await machine()
+    rmSync(join(m.main, "README.md"))
+    const beat = restoreBeat({ guards: GUARDS, main: m.main, roots: rootsOf(m), upkeep: noUpkeep })
+    for (const at of [0, 300_000]) await beat(m.ctx(later(at)))
+    const index = join(m.main, ".git", "index")
+    const kept = readFileSync(index)
+    writeFileSync(index, "damaged")
+    await beat(m.ctx(later(600_000)))
+    writeFileSync(index, kept)
+    for (const at of [900_000, 1_200_000]) await beat(m.ctx(later(at)))
+    expect(await logOf(m.ops)).toEqual([expect.stringContaining("left README.md (D) as it is")])
+  })
+
+  for (const what of ["a file", "a folder", "nothing"])
+    test(`a link to ${what} goes to the trash itself, and what it names stays as it is`, async () => {
+      const m = await machine()
+      const target = join(m.root, "target")
+      if (what === "a file") writeFileSync(target, "kept\n")
+      if (what === "a folder") {
+        mkdirSync(target)
+        writeFileSync(join(target, "note.md"), "kept\n")
+      }
+      link(m.main, target)
+      const beat = restoreBeat({
+        guards: GUARDS,
+        main: m.main,
+        roots: rootsOf(m),
+        upkeep: noUpkeep,
+      })
+      await beat(m.ctx(T0))
+      await beat(m.ctx(later(300_000)))
+      expect(readme(m.main)).toBe("origin\n")
+      const lines = await logOf(m.ops)
+      expect(lines).toHaveLength(1)
+      const trashed = trashedAt(lines[0]!)
+      expect(lstatSync(trashed).isSymbolicLink()).toBe(true)
+      expect(readlinkSync(trashed)).toBe(target)
+      if (what === "a file") expect(readFileSync(target, "utf8")).toBe("kept\n")
+      if (what === "a folder") {
+        expect(readdirSync(target)).toEqual(["note.md"])
+        expect(readFileSync(join(target, "note.md"), "utf8")).toBe("kept\n")
+      }
+      if (what === "nothing") expect(existsSync(target)).toBe(false)
+    })
+
+  test("a link that became a file comes back as the link, the file in the trash", async () => {
+    const m = await machine()
+    symlinkSync("README.md", join(m.main, "GUIDE.md"))
+    await git(m.main, "add", "GUIDE.md")
+    await git(m.main, ...WHO, "commit", "-qm", "a link")
+    rmSync(join(m.main, "GUIDE.md"))
+    writeFileSync(join(m.main, "GUIDE.md"), "stray\n")
+    const beat = restoreBeat({ guards: GUARDS, main: m.main, roots: rootsOf(m), upkeep: noUpkeep })
+    await beat(m.ctx(T0))
+    await beat(m.ctx(later(300_000)))
+    expect(readlinkSync(join(m.main, "GUIDE.md"))).toBe("README.md")
+    const lines = await logOf(m.ops)
+    expect(lines).toHaveLength(1)
+    expect(readFileSync(trashedAt(lines[0]!), "utf8")).toBe("stray\n")
+  })
+
+  for (const staged of [false, true])
+    test(`a file that became a repository of its own${staged ? ", staged," : ""} stays as it is with one log line, and the other files come back`, async () => {
+      const m = await machine()
+      const guard = join(m.main, "scripts/hooks/bundled/no-stash.js")
+      writeFileSync(guard, "stray\n")
+      const own = join(m.main, "README.md")
+      rmSync(own)
+      await git(m.root, "init", "-q", own)
+      writeFileSync(join(own, "note.md"), "one\n")
+      await git(own, "add", "-A")
+      await git(own, ...WHO, "commit", "-qm", "one")
+      if (staged) await git(m.main, "add", "README.md")
+      writeFileSync(join(own, "note.md"), "work\n")
+      expect(await statusOf(m.main)).toContain(`${staged ? "TM" : " T"} README.md\n`)
+      const beat = restoreBeat({
+        guards: GUARDS,
+        main: m.main,
+        roots: rootsOf(m),
+        upkeep: noUpkeep,
+      })
+      await beat(m.ctx(T0))
+      await beat(m.ctx(later(300_000)))
+      expect(readFileSync(guard, "utf8")).toBe("")
+      expect(readFileSync(join(own, "note.md"), "utf8")).toBe("work\n")
+      expect((await logOf(m.ops)).toSorted()).toEqual([
+        expect.stringContaining(`left README.md (${staged ? "TM" : "T"}) as it is`),
+        expect.stringContaining("restored scripts/hooks/bundled/no-stash.js from HEAD"),
+      ])
+    })
+
+  test("a deleted, a renamed and a conflicted file stay as they are, named once in one log line", async () => {
+    const m = await machine()
+    for (const name of ["gone.md", "old.md"])
+      writeFileSync(join(m.main, name), `${name} `.repeat(20))
+    await git(m.main, "add", "-A")
+    await git(m.main, ...WHO, "commit", "-qm", "more files")
+    await git(m.main, "checkout", "-qb", "other")
+    for (const name of ["README.md", "both.md"]) writeFileSync(join(m.main, name), "theirs\n")
+    await git(m.main, "add", "both.md")
+    await git(m.main, ...WHO, "commit", "-qam", "theirs")
+    await git(m.main, "checkout", "-q", "main")
+    for (const name of ["README.md", "both.md"]) writeFileSync(join(m.main, name), "ours\n")
+    await git(m.main, "add", "both.md")
+    await git(m.main, ...WHO, "commit", "-qam", "ours")
+    await realRun(["git", "-C", m.main, ...WHO, "merge", "-q", "other"])
+    rmSync(join(m.main, "gone.md"))
+    renameSync(join(m.main, "old.md"), join(m.main, "new.md"))
+    await git(m.main, "add", "old.md", "new.md")
+    const before = await git(m.main, "status", "--porcelain")
+    const beat = restoreBeat({ guards: GUARDS, main: m.main, roots: rootsOf(m), upkeep: noUpkeep })
+    await beat(m.ctx(T0))
+    expect(await logOf(m.ops)).toEqual([])
+    const line = `${later(300_000).toISOString()} left README.md (UU), both.md (AA), gone.md (D), old.md (D) as they are`
+    for (const at of [300_000, 600_000, DAY, DAY + 300_000]) {
+      await beat(m.ctx(later(at)))
+      expect(await logOf(m.ops)).toEqual([line])
+    }
+    expect(await git(m.main, "status", "--porcelain")).toBe(before)
+    expect(existsSync(join(m.root, "data"))).toBe(false)
+    rmSync(join(m.main, "scripts/hooks/bundled/no-stash.js"))
+    writeFileSync(join(m.main, "scripts/hooks/no-stash.ts"), "")
+    for (const at of [600_000, 900_000, 1_200_000]) await beat(m.ctx(later(DAY + at)))
+    expect((await logOf(m.ops)).slice(1)).toEqual([
+      `${later(DAY + 900_000).toISOString()} left scripts/hooks/bundled/no-stash.js (D) as it is`,
+    ])
+  })
+
+  test("a file gone by the time the look reads it waits for the next look, and the other files come back", async () => {
+    const m = await machine()
+    writeFileSync(join(m.main, "README.md"), "stray\n")
+    await git(m.main, "add", "README.md")
+    // git then reads the file as staged alone, with nothing on disk
+    await git(m.main, "update-index", "--skip-worktree", "README.md")
+    rmSync(join(m.main, "README.md"))
+    const guard = join(m.main, "scripts/hooks/bundled/no-stash.js")
+    writeFileSync(guard, "stray\n")
+    expect(await statusOf(m.main)).toBe("M  README.md\n M scripts/hooks/bundled/no-stash.js\n")
+    const beat = restoreBeat({ guards: GUARDS, main: m.main, roots: rootsOf(m), upkeep: noUpkeep })
+    await beat(m.ctx(T0))
+    await beat(m.ctx(later(300_000)))
+    expect(readFileSync(guard, "utf8")).toBe("")
+    expect(await logOf(m.ops)).toEqual([
+      expect.stringContaining("restored scripts/hooks/bundled/no-stash.js from HEAD"),
+    ])
+  })
+
+  test("a file that comes back and goes again is named again", async () => {
+    const m = await machine()
+    // one more file stays gone all the while
+    rmSync(join(m.main, "scripts/hooks/bundled/no-stash.js"))
+    writeFileSync(join(m.main, "scripts/hooks/no-stash.ts"), "")
+    const beat = restoreBeat({ guards: GUARDS, main: m.main, roots: rootsOf(m), upkeep: noUpkeep })
+    for (const at of [0, 900_000]) {
+      rmSync(join(m.main, "README.md"))
+      await beat(m.ctx(later(at)))
+      await beat(m.ctx(later(at + 300_000)))
+      await git(m.main, "checkout", "README.md")
+      await beat(m.ctx(later(at + 600_000)))
+    }
+    expect(await logOf(m.ops)).toEqual([
+      expect.stringContaining("left README.md (D), scripts/hooks/bundled/no-stash.js (D) as they"),
+      expect.stringContaining("left README.md (D) as it is"),
+    ])
+  })
+
+  test("a look names the first 20 files it leaves as they are, and counts the rest", async () => {
+    for (const count of [20, 23]) {
+      const m = await machine()
+      mkdirSync(join(m.main, "docs"))
+      const names = Array.from({ length: count }, (_, i) => `docs/${String(i).padStart(2, "0")}.md`)
+      for (const name of names) writeFileSync(join(m.main, name), name)
+      await git(m.main, "add", "-A")
+      await git(m.main, ...WHO, "commit", "-qm", "docs")
+      rmSync(join(m.main, "docs"), { recursive: true })
+      const beat = restoreBeat({
+        guards: GUARDS,
+        main: m.main,
+        roots: rootsOf(m),
+        upkeep: noUpkeep,
+      })
+      for (const at of [0, 300_000, 600_000]) await beat(m.ctx(later(at)))
+      const first = names.slice(0, 20).map((name) => `${name} (D)`)
+      const more = count > 20 ? " and 3 more" : ""
+      expect(await logOf(m.ops)).toEqual([
+        `${later(300_000).toISOString()} left ${first.join(", ")}${more} as they are`,
+      ])
+    }
+  })
+
+  test("while upkeep holds the main checkout, a deleted file has no log line, and gets it after", async () => {
+    const m = await machine()
+    rmSync(join(m.main, "README.md"))
+    let held = true
+    const beat = restoreBeat({
+      guards: GUARDS,
+      main: m.main,
+      roots: rootsOf(m),
+      upkeep: async () => held,
+    })
+    await beat(m.ctx(T0))
+    await beat(m.ctx(later(300_000)))
+    expect(await logOf(m.ops)).toEqual([])
+    held = false
+    await beat(m.ctx(later(600_000)))
+    expect(await logOf(m.ops)).toEqual([expect.stringContaining("left README.md (D) as it is")])
+  })
+
+  test("a deleted file made again waits for its own two looks", async () => {
+    const m = await machine()
+    const beat = restoreBeat({ guards: GUARDS, main: m.main, roots: rootsOf(m), upkeep: noUpkeep })
+    rmSync(join(m.main, "README.md"))
+    for (const at of [0, 300_000]) await beat(m.ctx(later(at)))
+    writeFileSync(join(m.main, "README.md"), "made again\n")
+    await beat(m.ctx(later(600_000)))
+    expect(readme(m.main)).toBe("made again\n")
+    await beat(m.ctx(later(900_000)))
+    expect(readme(m.main)).toBe("origin\n")
+  })
+
+  test("a conflict settled and staged waits for its own two looks", async () => {
+    const m = await machine()
+    await git(m.main, "checkout", "-qb", "other")
+    writeFileSync(join(m.main, "README.md"), "theirs\n")
+    await git(m.main, ...WHO, "commit", "-qam", "theirs")
+    await git(m.main, "checkout", "-q", "main")
+    writeFileSync(join(m.main, "README.md"), "ours\n")
+    await git(m.main, ...WHO, "commit", "-qam", "ours")
+    await realRun(["git", "-C", m.main, ...WHO, "merge", "-q", "other"])
+    const beat = restoreBeat({ guards: GUARDS, main: m.main, roots: rootsOf(m), upkeep: noUpkeep })
+    for (const at of [0, 300_000]) await beat(m.ctx(later(at)))
+    writeFileSync(join(m.main, "README.md"), "settled\n")
+    await git(m.main, "add", "README.md")
+    await beat(m.ctx(later(600_000)))
+    expect(readme(m.main)).toBe("settled\n")
+    await beat(m.ctx(later(900_000)))
+    expect(readme(m.main)).toBe("ours\n")
+  })
+
+  test("a changed file that is deleted waits for its own two looks before its line", async () => {
+    const m = await machine()
+    const beat = restoreBeat({ guards: GUARDS, main: m.main, roots: rootsOf(m), upkeep: noUpkeep })
+    writeFileSync(join(m.main, "README.md"), "stray\n")
+    await beat(m.ctx(T0))
+    rmSync(join(m.main, "README.md"))
+    await beat(m.ctx(later(300_000)))
+    expect(await logOf(m.ops)).toEqual([])
+    await beat(m.ctx(later(600_000)))
+    expect(await logOf(m.ops)).toEqual([
+      `${later(600_000).toISOString()} left README.md (D) as it is`,
+    ])
   })
 
   test("while upkeep holds the main checkout, a modified file waits", async () => {

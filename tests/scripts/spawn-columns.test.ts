@@ -71,7 +71,9 @@ describe("under the gates it spawns", () => {
     )
     expect(r.code).toBe(0)
     const command = launchAfterRm(r)
-    expect(command).toContain(`env PLAYGROUND_ROLE=dispatcher claude -n ${OLD.dispatcher}`)
+    expect(command).toContain(
+      `env CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=15000 PLAYGROUND_ROLE=dispatcher claude -n ${OLD.dispatcher}`,
+    )
     expect(command).toContain(
       `You are ${OLD.dispatcher}, the Playground factory's dispatcher; ${OLD.ops} briefs you`,
     )
@@ -87,7 +89,9 @@ describe("under the gates it spawns", () => {
     )
     expect(r.code).toBe(0)
     const command = launchAfterRm(r)
-    expect(command).toContain("env PLAYGROUND_ROLE=dispatcher claude -n m4n7vw-dispatcher")
+    expect(command).toContain(
+      "env CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=15000 PLAYGROUND_ROLE=dispatcher claude -n m4n7vw-dispatcher",
+    )
     expect(command).toContain(`${OLD.ops} briefs you`)
     expect(command).not.toContain("Report to")
     expect(r.roster?.slice(0, 3)).toEqual(["set", "m4n7vw-dispatcher", "kind=dispatcher"])

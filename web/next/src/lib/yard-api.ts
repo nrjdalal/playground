@@ -3,12 +3,11 @@
 import { env } from "@packages/env/web-next"
 import type { MESSAGE_KINDS } from "@packages/message"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useEffect, useState } from "react"
+import { useEffect } from "react"
 
 import { readError, unwrap } from "@/lib/api/client"
 import { config } from "@/lib/config"
 import { queryRetry } from "@/lib/query"
-import { holdsForFirstTry } from "@/lib/threads"
 import {
   catchUp,
   messagesKey,
@@ -27,7 +26,7 @@ export const CHANNELS_KEY = [...YARD_KEY, "channels"] as const
 export const INVITES_KEY = [...YARD_KEY, "invites"] as const
 export const TOKENS_KEY = [...YARD_KEY, "tokens"] as const
 
-// Every read and write goes to the API's Yard router with the session's cookie: the hosted API's own, or locally the routes that hold the Mac's Yard token.
+// Every read and write goes to the API's Yard router with the session's cookie.
 async function yard<T>(path: string, init?: { body?: unknown; method?: string }): Promise<T> {
   const { data, error } = await unwrap(
     fetch(`${config.api.url}${YARD_ROUTE}${path}`, {
@@ -41,7 +40,7 @@ async function yard<T>(path: string, init?: { body?: unknown; method?: string })
   return data as T
 }
 
-// A bot the owner made with `playground yard bot add`: its login, <name>[bot], the id of its DM with the owner, and whether it may read the dispatcher's log.
+// A bot the owner made: its login, <name>[bot], the id of its DM with the owner, and whether it may read the dispatcher's log.
 export type YardBot = {
   createdAt: string
   dm: string
@@ -116,40 +115,14 @@ export const yardApi = {
   tokens: () => yard<{ tokens: YardToken[] }>("/tokens"),
 }
 
-// Pure: how often the sidebar reads its channels again. Locally no socket runs, so its counts read every 30s, through a passing error too; the hosted socket pushes them, and a refusal (Yard off or signed out, a 404) stops the reads.
-export const channelsEvery = (hosted: boolean, error: unknown): number | false =>
-  hosted || (error as { code?: string } | null)?.code === "NOT_FOUND" ? false : 30_000
-
-// The sidebar's channels and DMs; a stack with no Yard (the local routes absent) reads an error, and the groups stay away.
-export const useYardChannels = (enabled = true) =>
+// The sidebar's channels and DMs, whose counts the socket pushes; a refusal is not tried again.
+export const useYardChannels = () =>
   useQuery({
-    enabled,
     queryFn: async () => (await yardApi.channels()).channels ?? [],
     queryKey: CHANNELS_KEY,
-    refetchInterval: (query) => channelsEvery(config.hosted, query.state.error),
     retry: (count, error) =>
       (error as { code?: string }).code !== "NOT_FOUND" && queryRetry(count, error),
   })
-
-// How long the sidebar's nav waits on Yard's first read before it draws without Yard's groups, which then arrive at their place in the group order: a hosted Yard read can run to its 15s timeout.
-export const YARD_HOLD_MS = 1_000
-
-// Pure: whether the nav waits on Yard's channels read: its first try alone (holdsForFirstTry), and never once YARD_HOLD_MS has passed (late).
-export const holdsForYard = (
-  read: Parameters<typeof holdsForFirstTry>[0],
-  late: boolean,
-): boolean => !late && holdsForFirstTry(read)
-
-// Whether YARD_HOLD_MS has passed since Yard's read was let start (started, the owner rung read), so a session that answers late still gives the read its full second.
-export function useYardLate(started: boolean): boolean {
-  const [late, setLate] = useState(false)
-  useEffect(() => {
-    if (!started) return
-    const timer = setTimeout(() => setLate(true), YARD_HOLD_MS)
-    return () => clearTimeout(timer)
-  }, [started])
-  return late
-}
 
 // Who you are on Yard, read once a tab, so a channel shows your own posts on the right as the chat shows yours.
 export const useYardMe = () =>

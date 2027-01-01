@@ -1,7 +1,7 @@
 import { join } from "node:path"
 
 import { checkoutRoot } from "@/lib/dashboard/fixture"
-import { runArgv } from "@/lib/dashboard/run-argv"
+import { crashCause, runArgv } from "@/lib/dashboard/run-argv"
 
 // Pure: the text of a draft with no link, a public post's (the public rule), or undefined for any other item: every draft names where it lands or why it has none (noLink), and a message to a colleague carries its Slack or Linear link.
 export function publicDraftText(input: unknown): string | undefined {
@@ -27,7 +27,8 @@ export async function publicDraftRefusal(
     text,
   ])
   if (code === 0) return null
-  const reason = err.split("\n").at(-1) ?? ""
-  if (code === 2 && reason) return reason
+  const refusal = err.split("\n").at(-1)
+  if (code === 2 && refusal) return refusal
+  const reason = crashCause(err)
   return `the public-draft check failed (exit ${code}${reason ? `: ${reason}` : ""}), so this draft posts nothing; run bun install in ${root} when a module is missing, then post again`
 }

@@ -18,7 +18,6 @@ import {
   withoutIdKind,
 } from "@/lib/agent-label"
 import { apiClient, unwrap } from "@/lib/api/client"
-import { config } from "@/lib/config"
 import { createWatch, type ActivityFrame, type SessionActivity } from "@/lib/live-activity"
 
 const RECONNECT_MIN_MS = 2000
@@ -114,6 +113,18 @@ export function withSteps(
 
 // The transcript fetch is out: frames from now on are newer than it.
 export const fetchAsked = (history: History): History => ({ ...history, framed: [] })
+
+// Pure: a session's steps as its view opens: its transcript is asked for while it is live, and one that ended, or that a read cut short missed, has the steps it last showed (kept), a page of older ones left half loaded asked for again.
+export const openHistory = (
+  current: History,
+  kept: History | undefined,
+  sessionId: string,
+  live: boolean,
+): History => {
+  if (live) return fetchAsked(current.sessionId === sessionId ? current : historyOf(sessionId))
+  const last = kept ?? historyOf(sessionId)
+  return { ...last, framed: null, older: last.older === "loading" ? "idle" : last.older }
+}
 
 export type OlderPage =
   | { kind: "error" }
@@ -524,15 +535,94 @@ export const dispatchersOf = (
     return worker || i === 0 || listed ? [{ name, worker }] : []
   })
 
-// The worker /dashboard shows: the one the URL asks for while it is live, else the primary dispatcher, whose chat is the dashboard's home, since the owner talks to the dispatcher alone. None while the list has not come or the primary is not live.
-export const pickWorker = (
+// A session's view: its newest row, and whether the session has ended since.
+export type SessionView = { ended: boolean; worker: Worker }
+
+// Pure: the view of the session the URL names after one more board, from the last view this page showed: its live row, else, for a session this page showed live, what it showed, ended once a whole read misses it (a read cut short may miss a live one) and holding none of a live row's prompts, tasks, light, limit or expired login; none for a session this page never showed.
+export const viewAfter = (
+  last: SessionView | null,
   requested: string | null,
   workers: Worker[] | null,
-  primary: string | null = null,
-): string | null =>
-  requested && workers?.some((w) => w.sessionId === requested)
-    ? requested
-    : (dispatcherOf(workers, primary)?.sessionId ?? null)
+  partial: boolean,
+): SessionView | null => {
+  const live = workers?.find((w) => w.sessionId === requested)
+  if (live) return last?.worker === live ? last : { ended: false, worker: live }
+  if (last?.worker.sessionId !== requested) return null
+  if (last.ended || partial || !workers) return last
+  return {
+    ended: true,
+    worker: {
+      ...last.worker,
+      commandSince: undefined,
+      feed: [],
+      lifecycle: "unknown",
+      light: "unknown",
+      loginExpired: undefined,
+      tasks: [],
+      usageLimit: undefined,
+    },
+  }
+}
+
+// Pure: a session's row as the board now reads it, or the last one while a read cut short misses it.
+export const heldRow = (
+  last: Worker | null,
+  live: Worker | null,
+  partial: boolean,
+): Worker | null => live ?? (partial ? last : null)
+
+// What /dashboard has shown so far: the primary's row, and the view of each session a link opened, by session id, so Back to one that ended since shows it and never the dispatcher's box.
+export type Shown = { primary: Worker | null; views: ReadonlyMap<string, SessionView> }
+export const NONE_SHOWN: Shown = { primary: null, views: new Map() }
+
+// Pure: Shown after one more board or link, the same object while nothing in it moves.
+export const shownAfter = (
+  shown: Shown,
+  {
+    dispatcher,
+    partial,
+    requested,
+    workers,
+  }: {
+    dispatcher: string | null
+    partial: boolean
+    requested: string | null
+    workers: Worker[] | null
+  },
+): Shown => {
+  const primary = heldRow(shown.primary, dispatcherOf(workers, dispatcher), partial)
+  const last = (requested && shown.views.get(requested)) || null
+  const view = viewAfter(last, requested, workers, partial)
+  if (primary === shown.primary && view === last) return shown
+  const views =
+    requested && view && view !== last ? new Map(shown.views).set(requested, view) : shown.views
+  return { primary, views }
+}
+
+// Pure: what /dashboard shows: the view of the session the URL names, ended or not, so words typed there never land in another session's box, else the primary dispatcher's chat (home), the dashboard's home, which also takes the place of a primary that ended.
+export const pickView = (
+  view: SessionView | null,
+  home: Worker | null,
+  dispatcher: string | null,
+): { ended: boolean; worker: Worker | null } =>
+  view && !(view.ended && isPrimary(view.worker, dispatcher))
+    ? view
+    : { ended: false, worker: home }
+
+// Pure: why a session's view shows a line in place of its message box, or null while the session takes a message. A message finds its session by name, so one of two sharing a name has no box, but the one of them holding a dispatcher's role, which deliver() picks.
+export const noBoxWhy = (
+  worker: Worker,
+  workers: Worker[] | null,
+  ended: boolean,
+): string | null => {
+  if (ended) return "This session ended, so it takes no message."
+  if (worker.remote)
+    return "This session runs on another machine, so it takes no message from here."
+  const twin = workers?.some((w) => w.name === worker.name && w.sessionId !== worker.sessionId)
+  return twin && worker.role !== "dispatcher"
+    ? "Another live session has this name, so a message could reach the wrong one."
+    : null
+}
 
 // Pure: the live session a transcript link to a worker's view names, by the ?worker= in it; null for any other link.
 export const viewWorker = <T extends Pick<Worker, "sessionId">>(
@@ -564,15 +654,13 @@ export const afterFrame = (
 // Pure: the socket's problem as a reconnect opens: a raised one stays until a board reads, and the outage clock starts again, so the time the socket was down never counts toward OUTAGE_MS.
 export const afterReconnect = (state: Misses): Misses => ({ problem: state.problem, since: null })
 
-// How often the hosted build reads the board through the relay.
-export const BOARD_POLL_MS = 5000
-
 // The dashboard's one WebSocket: every worker change, every new transcript entry handed to whoever subscribed, and the activity of the one chat it watches (watch names it, null for none).
 export function useDashboardSocket(enabled: boolean) {
   const [workers, setWorkers] = useState<Worker[] | null>(null)
   const [activity, setActivity] = useState<SessionActivity | null>(null)
   const watcher = useRef(createWatch())
   const [approvals, setApprovals] = useState(false)
+  const [partial, setPartial] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [dispatcher, setDispatcher] = useState<string | null>(null)
   const [dispatchers, setDispatchers] = useState<readonly string[] | null>(null)
@@ -591,12 +679,13 @@ export function useDashboardSocket(enabled: boolean) {
     let fresh = false
     let misses: Misses = { problem: null, since: null }
 
-    // A board frame, from the socket or, on the hosted build, from a read of the board.
+    // A board frame, from the socket.
     const onFrame = (frame: DashboardFrame) => {
       if (frame.type === "workers") {
         // each frame is parsed afresh, so a session it left as it was keeps its object and a frame that moved nothing keeps the board, and nothing reading them draws again
         setWorkers((shown) => replaceEqualDeep(shown, frame.workers))
         setApprovals(frame.approvals)
+        setPartial(frame.partial)
         setRestoring(frame.restoring)
         setDispatcher(frame.dispatcher)
         setSessionNames(frame.names)
@@ -617,23 +706,6 @@ export function useDashboardSocket(enabled: boolean) {
         setProblem(misses.problem)
       } else {
         for (const listener of listeners.current) listener(frame.sessionId, frame.entries)
-      }
-    }
-
-    // The hosted build reaches the Mac through the relay, which carries requests and no live frames yet, so it reads the board every BOARD_POLL_MS in place of the socket.
-    if (config.hosted) {
-      const read = async () => {
-        const { data } = await unwrap(apiClient.v1.board.$get())
-        if (closed) return
-        setConnected(Boolean(data))
-        if (data) onFrame(data)
-        retry = setTimeout(() => void read(), BOARD_POLL_MS)
-      }
-      fresh = true
-      void read()
-      return () => {
-        closed = true
-        if (retry) clearTimeout(retry)
       }
     }
 
@@ -686,6 +758,7 @@ export function useDashboardSocket(enabled: boolean) {
     dispatcher,
     dispatchers,
     generation,
+    partial,
     problem,
     restoring,
     subscribe,
@@ -701,8 +774,23 @@ export function useEntries(
   sessionId: string | null,
   subscribe: (listener: EntriesListener) => () => void,
   generation: number,
+  live: boolean,
 ) {
   const [history, setHistory] = useState<History>(() => historyOf(null))
+  // each session's steps as last shown here, the ones that land while another or none shows included, since the API answers a transcript for a live session alone
+  const kept = useRef(new Map<string, History>())
+  if (history.sessionId && history.list.length) kept.current.set(history.sessionId, history)
+  useEffect(
+    () =>
+      subscribe((id, entries) => {
+        if (id === sessionId) return
+        const last = kept.current.get(id)
+        if (last) kept.current.set(id, withSteps(last, entries))
+        // the home shows no session, so the last one shown is still held here and would be kept again without these
+        setHistory((current) => (current.sessionId === id ? withSteps(current, entries) : current))
+      }),
+    [sessionId, subscribe],
+  )
   const [loading, setLoading] = useState(false)
   const [problem, setProblem] = useState<DashboardProblem | null>(null)
   const requests = useRef(0)
@@ -710,10 +798,9 @@ export function useEntries(
   useEffect(() => {
     if (!sessionId) return
     let cancelled = false
-    setHistory((current) =>
-      fetchAsked(current.sessionId === sessionId ? current : historyOf(sessionId)),
-    )
-    setLoading(true)
+    const last = kept.current.get(sessionId)
+    setHistory((current) => openHistory(current, last, sessionId, live))
+    setLoading(live)
     setProblem(null)
     const unsubscribe = subscribe((id, entries) => {
       if (id !== sessionId) return
@@ -721,6 +808,7 @@ export function useEntries(
         current.sessionId === sessionId ? withSteps(current, entries) : current,
       )
     })
+    if (!live) return unsubscribe
     void unwrap(
       apiClient.v1.workers[":sessionId"].transcript.$get({
         param: { sessionId },
@@ -743,7 +831,7 @@ export function useEntries(
       cancelled = true
       unsubscribe()
     }
-  }, [generation, sessionId, subscribe])
+  }, [generation, live, sessionId, subscribe])
 
   const mine = history.sessionId === sessionId
   const oldestId = mine ? (history.list[0]?.id ?? null) : null
