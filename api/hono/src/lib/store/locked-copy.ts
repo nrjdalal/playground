@@ -31,7 +31,7 @@ import { checkSettings, hasLogin } from "./extensions"
 
 // Settings > Locked copy: what travels and what stays, by name alone, and the two steps that prove a recovery key: lock the store in memory to its public half, then open that same text with the file key the owner's browser unwrapped, compare, and only then save it. The recovery key itself never reaches this process.
 
-// An unproved copy is dropped after this long.
+// An unproved copy is refused after this long.
 const PENDING_MS = 10 * 60_000
 
 // The made-up store a stack that does not read this machine shows, so no test or picture holds a real name.
@@ -88,6 +88,10 @@ export type CopyView = {
   travels: string[]
 }
 
+// One copy waits at a time, so another tab's check, a second click or a restart of this process leaves the earlier check with none.
+const REPLACED =
+  "This check no longer stands, since another one began or the Dashboard started again: press Check again"
+
 const NOTHING = { copy: null, stays: [], travels: [] }
 
 // What the section shows: names alone, and how the last copy stands. A stale copy is tried in memory, so the section says why the job could not renew it.
@@ -125,11 +129,14 @@ export const copyView = async (
       copy = null
       throw new Error(SYNCING)
     }
+    const store = source.store ?? storeDir(data)
+    // the store's time needs no settings, so it is told even when they do not read
+    if (state && copy?.mine) copy.stale = storeChangedAt(store) !== state.storeAt
     const { left, taken } = sortStore(data, source)
     if (state && copy?.mine) {
       const repo = copyRepo(data)
       copy.movedTo = repo === state.repo ? null : repo
-      copy.stale = copyIsOld(state, source.store ?? storeDir(data), taken)
+      copy.stale = copyIsOld(state, store, taken)
     }
     const off =
       copy?.mine && copy.stale
@@ -141,7 +148,7 @@ export const copyView = async (
   }
 }
 
-type Pending = Locked & { recipient: string; repo: string; until: number }
+type Pending = Locked & { id: string; recipient: string; repo: string; until: number }
 
 export type Check = typeof checkSettings
 
@@ -152,8 +159,8 @@ export const copyProof = (
 ) => {
   let pending: Pending | null = null
   return {
-    // Locks the store to the public half and gives the text's header for the browser to open; the settings' repo must be there and read as private first.
-    lock: async (recipient: string): Promise<Result<{ header: string }>> => {
+    // Locks the store to the public half and gives the text's header for the browser to open, with the check's id; the settings' repo must be there and read as private first.
+    lock: async (recipient: string): Promise<Result<{ header: string; id: string }>> => {
       pending = null
       const at = data()
       const { off } = await copyView(at, source(at))
@@ -163,18 +170,24 @@ export const copyProof = (
       if (!repo.exists) return refuse(`There is no ${repo.repo} yet, so the copy has nowhere to go`)
       try {
         const locked = await lockStore(at, recipient, source(at))
-        pending = { ...locked, recipient, repo: repo.repo, until: now() + PENDING_MS }
-        return { header: headerOf(locked.text), ok: true }
+        const id = crypto.randomUUID()
+        pending = { ...locked, id, recipient, repo: repo.repo, until: now() + PENDING_MS }
+        return { header: headerOf(locked.text), id, ok: true }
       } catch (error) {
         return refuse(why(error))
       }
     },
     // Opens the waiting text with its own file key, compares it with the store as it is now, and saves those very bytes when every item matches.
-    prove: async (
-      fileKey: Uint8Array,
-    ): Promise<Result<{ match: number; saved: boolean; total: number }>> => {
+    prove: async ({
+      fileKey,
+      id,
+    }: {
+      fileKey: Uint8Array
+      id: string
+    }): Promise<Result<{ match: number; saved: boolean; total: number }>> => {
       const held = pending
-      if (!held || now() > held.until) return refuse("That took too long: press Check again")
+      if (held?.id !== id) return refuse(REPLACED)
+      if (now() > held.until) return refuse("That took too long: press Check again")
       const at = data()
       const plain = await openCopy(held.text, fileKey).catch(() => null)
       if (!plain) return refuse("The copy did not open with that key")
@@ -185,7 +198,7 @@ export const copyProof = (
         return refuse(why(error))
       }
       // one proof saves one copy, whichever of two clicks came first
-      if (pending !== held) return refuse("That took too long: press Check again")
+      if (pending !== held) return refuse(REPLACED)
       pending = null
       if (counts.match !== counts.total) return { ...counts, ok: true, saved: false }
       try {

@@ -47,13 +47,13 @@ export const lockedCopyRouter = new Hono<{ Variables: Session }>()
     describeRoute({
       tags: ["Settings"],
       description:
-        "Lock the secret store in memory to a recovery key's public half and give the file's header, which the browser opens with the key; nothing is saved",
+        "Lock the secret store in memory to a recovery key's public half and give the file's header, which the browser opens with the key, and the check's id; nothing is saved",
       ...responses(validationErrorResponses, conflictErrorResponses),
     }),
     sValidator("json", z.strictObject({ recipient: z.string().regex(RECIPIENT) }), invalidKey),
     async (c) => {
-      const { header } = done(await proof.lock(c.req.valid("json").recipient))
-      return c.json({ data: { header } })
+      const { header, id } = done(await proof.lock(c.req.valid("json").recipient))
+      return c.json({ data: { header, id } })
     },
   )
   .post(
@@ -64,10 +64,16 @@ export const lockedCopyRouter = new Hono<{ Variables: Session }>()
         "Open the waiting copy with its own file key, compare it with the store and save it when every item matches; the answer is a count alone",
       ...responses(validationErrorResponses, conflictErrorResponses),
     }),
-    sValidator("json", z.strictObject({ fileKey: z.string().regex(/^[0-9a-f]{32}$/) }), invalidKey),
+    sValidator(
+      "json",
+      z.strictObject({ fileKey: z.string().regex(/^[0-9a-f]{32}$/), id: z.uuid() }),
+      invalidKey,
+    ),
     async (c) => {
-      const fileKey = Uint8Array.from(Buffer.from(c.req.valid("json").fileKey, "hex"))
-      const { match, saved, total } = done(await proof.prove(fileKey))
+      const { fileKey, id } = c.req.valid("json")
+      const { match, saved, total } = done(
+        await proof.prove({ fileKey: Uint8Array.from(Buffer.from(fileKey, "hex")), id }),
+      )
       return c.json({ data: { match, saved, total } })
     },
   )

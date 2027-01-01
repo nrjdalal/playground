@@ -54,13 +54,15 @@ const hashOf = (text: string) => createHash("sha256").update(text).digest("hex")
 
 // The state of the copy in use. It is written before the file, with the one before it, so after a save cut off between the two the file's own hash says which one that is. Give the file's text when it was read already, always before this.
 export const copyState = (data: string, text = readCopy(data)): CopyState | null => {
-  let held: CopyState & { before?: CopyState }
+  const file = statePath(data)
+  let held: (CopyState & { before?: CopyState }) | null = null
   try {
-    held = JSON.parse(readFileSync(statePath(data), "utf8"))
+    held = JSON.parse(readFileSync(file, "utf8"))
   } catch (error) {
     if (absent(error)) return null
-    throw error
+    if (!(error instanceof SyntaxError)) throw error
   }
+  if (!held) throw new Error(`${file} does not read: move it away, then make a new recovery key`)
   const { before, ...state } = held
   return before && text !== null && hashOf(text) === before.copy ? before : state
 }
@@ -248,7 +250,7 @@ const copyPath = (data: string) => join(scopeDir(data, loginOf(data)), COPY_FILE
 export const readCopy = (data: string): string | null =>
   existsSync(copyPath(data)) ? readFileSync(copyPath(data), "utf8") : null
 
-// Whether the scope's copy is the one this machine saved last: another machine that proved the key since keeps it now, so this one stops.
+// Whether the scope's copy is the one this machine saved last, one whose file is gone included: another machine that proved the key since keeps it now, so this one stops.
 export const ownsCopy = (data: string, state: CopyState, text = readCopy(data)): boolean =>
   text === null || hashOf(text) === state.copy
 

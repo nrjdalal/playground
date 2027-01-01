@@ -87,7 +87,8 @@ export const checkKey = async (typed: string, expected: string) => {
       throw new Error("The copy did not open with that key, so nothing was saved")
     })
   const fileKey = Array.from(opened, (byte) => byte.toString(16).padStart(2, "0")).join("")
-  const proved = await unwrap(apiClient.v1["locked-copy"].prove.$post({ json: { fileKey } }))
+  const json = { fileKey, id: locked.data.id }
+  const proved = await unwrap(apiClient.v1["locked-copy"].prove.$post({ json }))
   if (proved.error) throw refused(proved.error)
   return proved.data
 }
