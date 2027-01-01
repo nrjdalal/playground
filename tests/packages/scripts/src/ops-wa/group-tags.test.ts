@@ -77,17 +77,23 @@ test("two names become WhatsApp's mentions, each by the id the group lists, and 
   ])
 })
 
-test.each(["*@ada*", "hi,@ada", "@ada.", "@ada's turn", "@ADA", "_@ada_ hi", "*_@ada_*"])(
-  "%s is a tag",
-  async (text) => {
-    const h = harness()
-    await h.groupText(text)
-    expect(h.fake.sent[0]!.content).toMatchObject({
-      mentions: [jid(ALERT)],
-      text: text.replace(/@ada/i, "@15550100003"),
-    })
-  },
-)
+test.each([
+  "*@ada*",
+  "hi,@ada",
+  "@ada.",
+  "@ada's turn",
+  "@ADA",
+  "_@ada_ hi",
+  "\u26a0\ufe0f@ada",
+  "*_@ada_*",
+])("%s is a tag", async (text) => {
+  const h = harness()
+  await h.groupText(text)
+  expect(h.fake.sent[0]!.content).toMatchObject({
+    mentions: [jid(ALERT)],
+    text: text.replace(/@ada/i, "@15550100003"),
+  })
+})
 
 test.each([
   "x@ada",
@@ -95,6 +101,7 @@ test.each([
   "x.@ada",
   "x_@ada",
   "x__@ada",
+  "e\u0301@ada",
   "a_@example.com",
   "x+@ada",
   "x-@ada",

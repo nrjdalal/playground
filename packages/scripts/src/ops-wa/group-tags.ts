@@ -5,9 +5,9 @@ import { type GroupInfo, memberOf } from "./shared-group"
 
 const FILE = "wa/group-names.json"
 const WORD = String.raw`[\p{L}\p{M}\p{N}]+(?:[._-][\p{L}\p{M}\p{N}]+)*`
-// every @word, but for one right after a letter, a digit or one of . + - /, or after a word's _, as an email address's and a link's are; the _ that opens WhatsApp's italics stops none
+// every @word, but for one right after a letter, a digit or one of . + - /, or after a word's _, as an email address's and a link's are; the _ that opens WhatsApp's italics stops none, nor does the invisible mark (U+FE0F) that ends many an emoji
 const TAG = new RegExp(
-  String.raw`(?<![\p{L}\p{M}\p{N}.+/-])(?<![\p{L}\p{M}\p{N}.+/-]_+)@(\+?${WORD})`,
+  String.raw`(?<![\p{L}\p{N}.+/-]\p{M}*)(?<![\p{L}\p{N}.+/-]\p{M}*_+)@(\+?${WORD})`,
   "gu",
 )
 const NAME = new RegExp(`^${WORD}$`, "u")
