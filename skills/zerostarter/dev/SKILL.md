@@ -115,7 +115,7 @@ Done when verify passes. When the pull exits non-zero once it reset to that head
 
 Sign in as `LocalAgent` (local only, trusted Origin required). The route is gated on `AGENT_SIGNIN_ENABLED`: set it to `true` in `.env` first, or the route 404s. It is off by default, so a fresh clone and any deploy expose no session-minting route.
 It also 404s while `PLAYGROUND_TUNNEL_HOST` is set.
-Off a fixture stack its account is refused on the writes that act as the owner (`.agents/dashboard/writes.md`), and `no-live-sign-in` refuses a factory session's sign-in call to the live dashboard, so sign in on your own worktree's stack.
+Off a proven test stack its account is refused on the writes that act as the owner (`.agents/dashboard/writes.md`), and `no-live-sign-in` refuses a factory session's sign-in call to the live dashboard, so sign in on your own worktree's stack.
 
 ```bash
 WEB=$(playground hosts <worktree> web); API=$(playground hosts <worktree> api)
