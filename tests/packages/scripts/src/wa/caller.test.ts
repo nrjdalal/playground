@@ -65,11 +65,16 @@ describe("who may use --group (PG-4810)", () => {
     expect(await notDispatcher(m.data, 100, m.procs)).toBe(REFUSED)
   })
 
-  test("with no roster, an unnamed session is refused", async () => {
-    const m = machine("a1b2c3-worker")
-    rmSync(join(m.data, "roster.json"))
-    expect(await notDispatcher(m.data, 100, m.procs)).toBe(REFUSED)
-  })
+  test.each(["dispatcher", "dispatcher-2"])(
+    "with no live entry in a seat, or no roster, %s is refused",
+    async (name) => {
+      const m = machine(name)
+      writeFileSync(join(m.data, "roster.json"), '{"agents":[]}')
+      expect(await notDispatcher(m.data, 100, m.procs)).toBe(REFUSED)
+      rmSync(join(m.data, "roster.json"))
+      expect(await notDispatcher(m.data, 100, m.procs)).toBe(REFUSED)
+    },
+  )
 })
 
 describe("playground wa --group", () => {
