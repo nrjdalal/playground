@@ -409,7 +409,7 @@ describe("a card's change and colour: its updated time, and colour for its kind 
     }
     const cards: [object, string][] = [
       [{ kind: "update", preview: { link: PR, outcome: "merged" }, status: "done" }, "acme/app#12"],
-      [{ kind: "draft", preview: { link: PR, text: "hi", to: "Merritt" } }, "Open thread"],
+      [{ kind: "draft", preview: { link: PR, text: "hi", to: "Merritt" } }, "Open"],
       [{ answer, status: "approved" }, "Closed acme/app#12"],
     ]
     for (const [extra, label] of cards) {
@@ -537,10 +537,46 @@ describe("one action where two overlapped, and Draft where the app has a draft A
     expect(thumbs(render(false, plain))).toBe(0)
   })
 
-  test("a Linear comment offers no Draft, since Linear's API creates none", () => {
-    const html = render(false, draft("https://linear.app/acme/issue/MADEDUNE-1/x"))
-    expect(named(html, "Send")).not.toBe("")
-    expect(named(html, "Draft")).toBe("")
+  test("any other draft offers no Draft, since only Slack saves one", () => {
+    for (const link of ["https://linear.app/acme/issue/MADEDUNE-1/x", "https://wa.me/15550100"]) {
+      const html = render(false, draft(link))
+      expect(named(html, "Send")).not.toBe("")
+      expect(named(html, "Draft")).toBe("")
+    }
+  })
+
+  test("each draft's band has the name and the icon of what it is", async () => {
+    const icons = (await import(Bun.resolveSync("@remixicon/react", web))) as Record<
+      string,
+      unknown
+    >
+    const band = (preview: object) =>
+      render(false, { ...draft("x"), preview: { text: "hi", ...preview } } as InboxItem)
+        .split("bg-muted text-foreground")[1]!
+        .split("</p>")[0]!
+    const icon = (html: string) => /<path d="([^"]+)"/.exec(html)?.[1]
+    const drawn = (name: string) => icon(renderToStaticMarkup(createElement(icons[name])))
+    const rows: [object, string, string][] = [
+      [
+        { link: "https://app.slack.com/client/T0/D0", to: "Ada" },
+        "Slack draft to Ada",
+        "RiSlackLine",
+      ],
+      [{ noLink: "a new DM", to: "@ada" }, "Slack draft to @ada", "RiSlackLine"],
+      [
+        { link: "https://linear.app/a/issue/A-1", to: "A-1" },
+        "Linear comment to A-1",
+        "RiChat3Line",
+      ],
+      [{ noLink: "new", to: "ada@example.com" }, "Mail draft to ada@example.com", "RiMailLine"],
+      [{ link: "https://wa.me/15550100", to: "Ada" }, "WhatsApp draft to Ada", "RiWhatsappLine"],
+      [{ noLink: "a post", to: "Ada" }, "Draft to Ada", "RiDraftLine"],
+    ]
+    for (const [preview, words, name] of rows) {
+      const html = band(preview)
+      expect(html).toContain(`>${words}<`)
+      expect([words, icon(html)]).toEqual([words, drawn(name)!])
+    }
   })
 })
 

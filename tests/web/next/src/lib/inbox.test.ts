@@ -1199,10 +1199,20 @@ describe("a draft's thread", () => {
     "https://app.slack.com/client/T0000000000/C0MADEUP01/thread/C0MADEUP01-1700000000.000100"
   const LINEAR = "https://linear.app/acme/issue/MADEDUNE-2186/export-times-out"
 
-  test("its label comes from where its link points: a Linear comment, else a Slack draft", () => {
+  test("it is named by what it is, whose thread it is to aside", () => {
     expect(kindWord(draft(LINEAR))).toBe("Linear comment")
     expect(kindWord(draft(SLACK))).toBe("Slack draft")
-    expect(kindWord(draft())).toBe("Slack draft")
+    expect(kindWord(draft())).toBe("Draft")
+  })
+
+  test("a draft that opens no thread reads Open: a mail's, a WhatsApp text's and a plain one's", () => {
+    const WHATSAPP = "https://wa.me/15550100"
+    const MAIL = "https://mail.example.com/compose"
+    const to = (link: string, name: string) =>
+      upfrontLink(item({ kind: "draft", preview: { link, text: "hi", to: name } }))
+    expect(to(MAIL, "ada@example.com")).toEqual({ href: MAIL, label: "Open" })
+    expect(to(WHATSAPP, "Ada")).toEqual({ href: WHATSAPP, label: "Open" })
+    expect(to(MAIL, "Ada")).toEqual({ href: MAIL, label: "Open" })
   })
 
   test("its link opens the thread, https alone", () => {
@@ -1419,11 +1429,15 @@ describe("a draft saved in Slack", () => {
   test("is offered on a Slack draft alone, as the API decides it", () => {
     const previews = [
       { link: SLACK, text: "hi", to: "Merritt DM" },
-      { noLink: "a new DM", text: "hi", to: "Merritt DM" },
+      { noLink: "a new DM", text: "hi", to: "@Merritt" },
+      { noLink: "a new post", text: "hi", to: "#team" },
       { link: LINEAR, text: "hi", to: "MADEDUNE-1" },
+      { noLink: "a new mail", text: "hi", to: "ada@example.com" },
+      { link: "https://wa.me/15550100", text: "hi", to: "Ada" },
+      { noLink: "a new DM", text: "hi", to: "Merritt DM" },
     ]
     const shown = previews.map((preview) => canDraft(item({ kind: "draft", preview })))
-    expect(shown).toEqual([true, true, false])
+    expect(shown).toEqual([true, true, true, false, false, false, false])
     expect(shown).toEqual(previews.map(API_savesDraft))
     expect(canDraft(item({ kind: "decision" }))).toBe(false)
     expect(canDraft(item({ kind: "update" }))).toBe(false)
