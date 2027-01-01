@@ -40,6 +40,15 @@ export const whatsappSettings = defineSettings({
     masked: true,
     schema: e164,
   },
+  "wa.group": {
+    default: "",
+    description:
+      "The one WhatsApp group ops-wa reads, by its WhatsApp id, which no rename changes: its messages reach the dispatcher as data, the owner's own that start with Playground as an order, and a draft the owner sent posts there. Empty reads no group. playground wa groups lists the groups the spare number is in, and playground wa group asks the owner for one. A guard key, set by the owner alone.",
+    masked: true,
+    schema: z
+      .string()
+      .regex(/^(?:\d[\d-]{4,40}@g\.us)?$/, "a WhatsApp group is its id: digits, then @g.us"),
+  },
   "wa.guestPolicy": {
     default: DEFAULT_POLICY,
     description:

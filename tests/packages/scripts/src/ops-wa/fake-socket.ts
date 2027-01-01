@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events"
 
+import type { GroupInfo } from "../../../../../packages/scripts/src/ops-wa/group"
+
 // Made-up numbers alone: the owner's, a stranger's, the spare phone's and the alert number's, none a real one.
 export const ALERT = "+15550100003"
 export const OWNER = "+15550100001"
@@ -24,6 +26,8 @@ export function fakeSocket(registered = true) {
   const pairings: string[] = []
   const calls: string[] = []
   const photos: { content: Buffer; jid: string }[] = []
+  // the groups the spare number is in, as WhatsApp lists them
+  const groups: GroupInfo[] = []
   let clock = () => Date.now()
   const sock = {
     authState: { creds: { registered } },
@@ -34,6 +38,7 @@ export function fakeSocket(registered = true) {
       on: (name: string, fn: (arg: never) => void) =>
         void ev.on(name, fn as (arg: unknown) => void),
     },
+    groupFetchAllParticipating: async () => Object.fromEntries(groups.map((g) => [g.id, g])),
     readMessages: async () => void calls.push("readMessages"),
     requestPairingCode: async (phone: string) => {
       pairings.push(phone)
@@ -63,6 +68,7 @@ export function fakeSocket(registered = true) {
         lastDisconnect: { error: { output: { statusCode } } },
       }),
     emit: (name: string, payload: unknown) => ev.emit(name, payload),
+    groups,
     message,
     open: () => ev.emit("connection.update", { connection: "open" }),
     pairings,

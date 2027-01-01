@@ -508,6 +508,7 @@ describe("the alert number (#2748)", () => {
     expect(await statusOf(h.dir, { alert: ALERT, owner: OWNER }, START)).toEqual([
       "owner ••••0001: has never written, so no alert reaches it until it writes once; its 24 hours for replies are over until it writes",
       "alert ••••0003: has never written, so no alert reaches it until it writes once; replies wait until it writes",
+      "group: none set (wa.group)",
     ])
     h.fake.upsert([h.fake.message(jid(OWNER), "hi")])
     await h.settle()
@@ -516,6 +517,7 @@ describe("the alert number (#2748)", () => {
     expect(await statusOf(h.dir, { alert: ALERT, owner: OWNER }, now)).toEqual([
       "owner ••••0001: written since 2026-11-11T03:00:00.000Z, so alerts reach it; 21 h 30 min left of its 24 hours for replies",
       "alert ••••0003: approved since 2026-11-11T02:00:00.000Z, so alerts reach it; replies can go now (approved)",
+      "group: none set (wa.group)",
     ])
     expect(await statusOf(h.dir, { alert: "", owner: OWNER }, now)).toContain(
       "alert: none set (wa.alert)",

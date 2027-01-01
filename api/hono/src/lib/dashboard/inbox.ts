@@ -819,6 +819,8 @@ export const draftSchema = z.strictObject({
   text: words,
   thread: soFar,
   to: oneLine(LIMITS.name),
+  // a draft for the one WhatsApp group wa.group names, which ops-wa posts itself once the owner has sent it (ADR 0055)
+  whatsapp: z.literal("group").optional(),
 })
 
 // An update is an outcome, never progress: one of these five, so a step or an ETA has no way in. It may show an ask's words and files read-only, for something to look at that asks nothing.
@@ -856,6 +858,13 @@ export const inboxInputSchema = z
   .refine(
     (input) => !namesPlace(input) || "link" in input.preview !== "noLink" in input.preview,
     "A draft, or a slack, ship or ticket decision, names where it lands: preview.link, or preview.noLink with why there is none yet",
+  )
+  .refine(
+    (input) =>
+      input.kind !== "draft" ||
+      !input.preview.whatsapp ||
+      (!input.preview.attachments?.length && input.preview.text.length <= 3500),
+    "A draft for the WhatsApp group is text alone, 3,500 characters at most",
   )
   .refine((input) => {
     if (input.kind !== "decision" || input.preview.type !== "ask") return true
@@ -987,6 +996,7 @@ export const GO_CHOICES = ["approve", "draft", "edit", "send"] as const
 
 // Pure: whether a draft can be saved as a draft in its app: Slack's own MCP server saves one (slack_send_message_draft), while Linear's API has no mutation that creates a Draft, so a Linear comment, named by its link's host as the card names it, is only sent or discarded.
 export const savesDraft = (preview: InboxDraft): boolean => {
+  if (preview.whatsapp) return false
   try {
     return !preview.link || new URL(preview.link).hostname !== "linear.app"
   } catch {
@@ -1364,7 +1374,7 @@ function answerOf(
   if (action === "clear") return { answer: { choice: action }, status: "cleared" }
   if (action === "discard") return { answer: { choice: action }, status: "discarded" }
   if (action === "draft" && !savesDraft(item.preview)) {
-    return { message: "Linear has no draft API, so this draft is sent or discarded" }
+    return { message: "Only a Slack draft is saved as a draft: this one is sent or discarded" }
   }
   if (action === "send" || action === "draft") {
     if (text === "") return { message: "A draft cannot be empty" }
@@ -2021,7 +2031,9 @@ export async function editItem(
       ok: false,
     }
   }
-  const approved = item.kind === "decision" && item.status === "approved"
+  const approved =
+    (item.kind === "decision" && item.status === "approved") ||
+    (item.kind === "draft" && item.status === "sent")
   if (approved && approvedWords({ preview, title: data.title }) !== approvedWords(item)) {
     const tag = itemTag(item.ref)
     return {
@@ -2329,8 +2341,8 @@ export async function answerItem(
           at,
           ...(via && { via }),
           // a WhatsApp Approve that names no version keeps the words only of a card unchanged since its post, since it may have shown another
-          ...(current.kind === "decision" &&
-            checked.answer.choice === "approve" &&
+          ...((checked.answer.choice === "send" ||
+            (current.kind === "decision" && checked.answer.choice === "approve")) &&
             (via !== "whatsapp" ||
               input.seen !== undefined ||
               current.updatedAt === current.createdAt) && {

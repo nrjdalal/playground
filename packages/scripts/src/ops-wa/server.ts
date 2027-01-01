@@ -11,6 +11,13 @@ type Reply = { ids?: string[]; note?: string; refusal?: string; sent?: true }
 
 type Photo = (path: string) => Promise<string>
 
+// wa groups, wa group and wa group-send: the list, the question to the owner on the group those digits name, and the post of a sent draft by its card's id.
+export type Groups = {
+  ask: (digits: string) => Promise<string>
+  list: () => Promise<string>
+  send: (card: string) => Promise<Out>
+}
+
 type React = (emoji: string, on: { id?: string; who?: Who }) => Promise<string>
 
 export function serve(
@@ -27,6 +34,7 @@ export function serve(
   settingPropose?: (key: string, value?: string) => Promise<string>,
   photo?: Photo,
   ownerRun?: (step: string, on?: string) => Promise<string>,
+  groups?: Groups,
 ) {
   const server = Bun.listen<{ done: boolean; text: string }>({
     socket: {
@@ -47,6 +55,7 @@ export function serve(
           delete?: unknown
           edit?: unknown
           file?: unknown
+          group?: { ask?: unknown; list?: unknown; send?: unknown }
           id?: unknown
           location?: unknown
           ownerRun?: { on?: unknown; step?: unknown }
@@ -104,6 +113,18 @@ export function serve(
             (said) => answer({ note: said }),
             (error: Error) => answer({ refusal: error.message }),
           )
+        const { group } = asked
+        if (groups && group) {
+          const said =
+            group.list === true
+              ? groups.list().then((note): Reply => ({ note }))
+              : typeof group.ask === "string"
+                ? groups.ask(group.ask).then((note): Reply => ({ note }))
+                : typeof group.send === "string"
+                  ? groups.send(group.send).then(({ ids, said }): Reply => ({ ids, note: said }))
+                  : Promise.reject(new Error("a group verb ops-wa does not know"))
+          return void said.then(answer, (error: Error) => answer({ refusal: error.message }))
+        }
         if (photo && typeof asked.photo === "string" && asked.photo)
           return void photo(asked.photo).then(
             () => answer({ sent: true }),
@@ -216,6 +237,12 @@ export const requestSettingSet = (path: string, id: string, key: string, value: 
 // settings set and reset --propose's side: a session's key and value, or its key alone to reset it, to ops-wa, which asks the owner, and its answer.
 export const requestSettingPropose = (path: string, key: string, value?: string) =>
   ask(path, { settingPropose: value === undefined ? { key, reset: true } : { key, value } }, ASK_MS)
+
+// wa groups', wa group's and wa group-send's side: the verb to ops-wa, and its answer.
+export const requestGroup = (
+  path: string,
+  group: { ask: string } | { list: true } | { send: string },
+) => ask(path, { group }, ASK_MS)
 
 // owner-run's side: a listed step and the peer it names, to ops-wa, which checks both, asks the owner and runs it on their yes, and its answer.
 export const requestOwnerRun = (path: string, step: string, on?: string) =>

@@ -6159,6 +6159,7 @@ var GUARD_SETTING_KEYS = [
   "wa.alert",
   "wa.alertCheck",
   "wa.device",
+  "wa.group",
   "wa.guestPolicy",
   "wa.owner",
   "wa.replyPolicy"
@@ -11955,6 +11956,7 @@ var GUARD_KEYS = new Set([
   "wa.alert",
   "wa.alertCheck",
   "wa.device",
+  "wa.group",
   "wa.guestPolicy",
   "wa.owner",
   "wa.replyPolicy"

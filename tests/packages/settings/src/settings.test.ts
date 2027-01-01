@@ -134,6 +134,7 @@ describe("defineSettings", () => {
       "wa.alertCheck",
       "wa.alertDelayMinutes",
       "wa.device",
+      "wa.group",
       "wa.guestPolicy",
       "wa.owner",
       "wa.quietEndHour",

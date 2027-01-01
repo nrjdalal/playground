@@ -35,9 +35,10 @@ import { alertSet } from "./alert-set"
 import { bridge, type Inbox, liveSock, pinLogFile, pinLogWriter, type Sock, sender } from "./bridge"
 import { type Card, termsOf } from "./cards"
 import { runCheck } from "./escalate"
+import { askedGroup, cardIn, groupLines } from "./group"
 import { holdsAuth, keepAlive, ownFolder, releaseLock, SOCKET, takeLock, writeOwn } from "./habits"
 import { life, type LinkSock, pairingCard, unguarded } from "./life"
-import { mediaDir, modelPath, stdoutRun, transcriber } from "./media"
+import { capped, mediaDir, modelPath, stdoutRun, transcriber } from "./media"
 import { outboxDir } from "./outbound"
 import { ownerSteps } from "./owner-run"
 import { readPhoto } from "./photo"
@@ -158,6 +159,11 @@ const main = async () => {
     const read = await readPolicy(data)
     return read.refusal === undefined ? whatsappSettings.get(read.settings, "wa.alert") : ""
   }
+  // wa.group the same way, so the owner's yes reaches a running ops-wa and an empty one stops it at once
+  const group = async () => {
+    const read = await readPolicy(data)
+    return read.refusal === undefined ? whatsappSettings.get(read.settings, "wa.group") : ""
+  }
   if (!owner || !device) return stop("wa.owner and wa.device must both be set", "waiting")
   // the minutes an urgent alert waits for the owner, and the checker that reads its source, each read afresh for each alert
   const waSetting = async <K extends "wa.alertCheck" | "wa.alertDelayMinutes">(key: K) => {
@@ -195,11 +201,20 @@ const main = async () => {
   }
   const { saveCreds, state } = await useMultiFileAuthState(join(dir, "auth"))
   let current: Sock | undefined
+  const live = liveSock(() => current)
+  const groups = async () => Object.values(await live.groupFetchAllParticipating())
   const send = sender({
     alert,
     delay: () => waSetting("wa.alertDelayMinutes"),
     device,
     dir,
+    group: {
+      card: async (key) => {
+        const ran = await ask(["get", key])
+        return ran.code === 0 ? cardIn(ran.out) : undefined
+      },
+      id: group,
+    },
     log: (line: string) => console.log(line),
     now: Date.now,
     owner,
@@ -215,7 +230,7 @@ const main = async () => {
       }
     },
     sleep: Bun.sleep,
-    sock: liveSock(() => current),
+    sock: live,
   })
   const path = socketPath(data)
   await unlink(path).catch(() => {})
@@ -271,6 +286,14 @@ const main = async () => {
     settings.propose,
     send.photo,
     settings.ownerRun,
+    {
+      ask: async (digits) => {
+        const asked = askedGroup(await groups(), digits, owner)
+        return settings.group(asked.question, asked.id)
+      },
+      list: async () => groupLines(await groups()),
+      send: send.group,
+    },
   )
   const relay = sendAs("wa", true, true)
   // the alert number's lines go under their own tag, [ops-wa-data], so none reads as the owner's [ops-wa]
@@ -288,6 +311,15 @@ const main = async () => {
     dir,
     draft: send.draft,
     escalate: (body) => send(body, "escalate"),
+    group: {
+      id: group,
+      list: groups,
+      media: {
+        dir: mediaDir(data),
+        download: async (m, max) =>
+          capped(await downloadMediaMessage(m as WAMessage, "stream", {}), max),
+      },
+    },
     inbox: inboxOf(),
     log: (line) => console.log(line),
     mark: send.mark,

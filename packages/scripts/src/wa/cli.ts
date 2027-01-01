@@ -8,7 +8,14 @@ import { refusalOf, statusOf } from "../ops-wa/bridge"
 import { holdsAuth } from "../ops-wa/habits"
 import { type Extra, extraRefusal } from "../ops-wa/outbound"
 import { restoreLink } from "../ops-wa/restore"
-import { photoRequest, reactRequest, request, requestAlertSet, socketPath } from "../ops-wa/server"
+import {
+  photoRequest,
+  reactRequest,
+  request,
+  requestAlertSet,
+  requestGroup,
+  socketPath,
+} from "../ops-wa/server"
 
 // wa send <file>: the one way a session writes to the owner on WhatsApp, through ops-wa's socket, to the owner's number alone, with --file <path> a file from the outbox beside it (outbound.ts), the body its caption, --location <lat>,<lon> a location, the body its name, --quote <id> a reply quoting a kept message, --edit <id> or --delete <id> one of our own sent messages, --status the owner's one live status message, edited in place, --urgent past ops-wa's open question, which any other text to the owner waits behind; it prints the sent messages' ids; wa send --to alert <file>: a reply to the alert number, a guest of the chat; wa alert <file>: an urgent alert alone, to the owner first and on to the alert number after wa.alertDelayMinutes unless handled, or to both at once with --now-both; wa photo <absolute file>: the profile photo of ops-wa's own number, a png, jpg, jpeg or webp from the outbox, cropped from its centre to a square; wa react <emoji> [--to alert] [--id <id>]: a reaction on the latest message of the owner's, or the guest's, or on the one named; wa status: whether each number has written or been approved, whether a reply can go to each now, when the owner last read our messages, whether the last alert to the alert number was delivered and read, each pending alert, and the last alert's outcome with its times; wa relink: after a logout, sets the old link aside so ops-wa's next start posts a new pairing card; wa relink --restore: while ops-wa is stopped, puts back the newest set-aside link WhatsApp had registered, setting the current one aside; wa alert-set --from-owner-msg <id>: the second number becomes the one number in the owner's own message of that id.
 const args = process.argv.slice(2)
@@ -122,6 +129,31 @@ if (args[0] === "photo") {
   console.log("wa photo: set")
   process.exit(0)
 }
+const groupAsked =
+  verb === "groups" && args.length === 1
+    ? ({ list: true } as const)
+    : verb === "group" && args.length === 2 && /^\d{1,6}$/.test(args[1]!)
+      ? { ask: args[1]! }
+      : verb === "group-send" &&
+          args.length === 2 &&
+          /^(?:#?i\d{1,9}|[0-9a-f-]{36})$/.test(args[1]!)
+        ? { send: args[1]! }
+        : undefined
+if (verb === "groups" || verb === "group" || verb === "group-send") {
+  if (!groupAsked) {
+    console.error(
+      "usage: playground wa groups; playground wa group <the last 6 digits wa groups prints>; playground wa group-send <i42, the sent draft's Inbox id>",
+    )
+    process.exit(2)
+  }
+  const reply = await requestGroup(socketPath(dataDir()), groupAsked)
+  if (reply.refusal) {
+    console.error(`wa ${verb}: ${reply.refusal}`)
+    process.exit(1)
+  }
+  console.log(verb === "groups" ? reply.note : `wa ${verb}: ${reply.note}`)
+  process.exit(0)
+}
 if (verb === "status" && !file) {
   const policy = await readPolicy(dataDir())
   if (policy.refusal !== undefined) {
@@ -132,6 +164,7 @@ if (verb === "status" && !file) {
     join(dataDir(), "whatsapp"),
     {
       alert: whatsappSettings.get(policy.settings, "wa.alert"),
+      group: whatsappSettings.get(policy.settings, "wa.group"),
       owner: whatsappSettings.get(policy.settings, "wa.owner"),
     },
     Date.now(),

@@ -772,6 +772,7 @@ export function inboxSummary(items: InboxItem[]): string | null {
 // The word an item's band gives its kind: a decision by what Approve does, a draft as one, an update by its outcome.
 export function kindWord(item: InboxItem): string {
   if (item.kind === "draft") {
+    if (item.preview.whatsapp) return "WhatsApp draft"
     return httpsUrl(item.preview.link)?.hostname === "linear.app" ? "Linear comment" : "Slack draft"
   }
   if (item.kind === "update") {

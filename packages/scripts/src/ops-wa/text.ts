@@ -35,6 +35,13 @@ export const unwrap = (message: Record<string, unknown>): Record<string, unknown
   return message
 }
 
+// Whether a message came in the wrapper WhatsApp puts around an edit, at any depth, which unwrap opens as if it were new.
+export const isEdited = (message: Record<string, unknown>): boolean =>
+  WRAPS.some((k) => {
+    const inner = (message[k] as { message?: Record<string, unknown> | null } | undefined)?.message
+    return !!inner && (k === "editedMessage" || isEdited(inner))
+  })
+
 export const textOf = (message: Record<string, unknown>): string | undefined => {
   if (typeof message.conversation === "string" && message.conversation) return message.conversation
   const extended = message.extendedTextMessage as { text?: unknown } | undefined

@@ -292,6 +292,13 @@ async function propose(io: SettingSetIo, key: string, value?: string) {
   return asked
 }
 
+// wa.group's question: ops-wa itself found the group and names it to the owner, so his yes vouches for an id no question shows whole (ADR 0055).
+const groupAsk = (io: SettingSetIo, question: string, id: string) =>
+  serial(async () => {
+    await askOwner(io, question, { key: "wa.group", value: id })
+    return `asked the owner on WhatsApp about the group; it is read on their yes ${CLEARS}`
+  })
+
 const CLEARS = `within ${CONFIRM_MS / 60_000} minutes, and a no, any other typed message from the owner, or ${CONFIRM_MS / 60_000} minutes passing clears it`
 
 // A session's question to the owner, sent only while no other confirm waits, and kept as the one that waits.
@@ -364,6 +371,7 @@ export const confirm = (
 export const ownerSettings = (io: SettingSetIo) => ({
   confirm: (text: string, reaction?: string, answered?: Answered) =>
     confirm(io, text, reaction, answered),
+  group: (question: string, id: string) => groupAsk(io, question, id),
   ownerRun: (step: string, on?: string) => ownerRun(io, step, on),
   propose: (key: string, value?: string) => settingPropose(io, key, value),
   set: (id: string, key: string, value: string) => settingSet(io, id, key, value),

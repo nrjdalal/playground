@@ -55,6 +55,15 @@ import {
   pendingLines,
   reacted,
 } from "./escalate"
+import {
+  claimPost,
+  fromGroup,
+  type Group,
+  type GroupCard,
+  type GroupInfo,
+  groupPass,
+  groupStatus,
+} from "./group"
 import { HOUR, OWNER_WINDOW_MS, ownFolder, readOwn, SEND, typingMs, writeOwn } from "./habits"
 import { keep, within } from "./media"
 import {
@@ -85,10 +94,12 @@ import {
 } from "./text"
 import type { Vote, votedOptions } from "./votes"
 
-type Key = {
+export type Key = {
   fromMe?: boolean | null
   id?: string | null
   participant?: string | null
+  // the sender's other id, a group's alone: the phone number beside a LID, or the LID beside a number
+  participantAlt?: string | null
   remoteJid?: string | null
   remoteJidAlt?: string | null
 }
@@ -99,6 +110,8 @@ export type Incoming = {
   messageStubParameters?: string[] | null
   // when it was sent, in whole seconds, as WhatsApp gives it
   messageTimestamp?: number | null
+  // the name its sender set for themselves
+  pushName?: string | null
   status?: number | null
 }
 export type Upsert = { messages: Incoming[]; type: string }
@@ -116,6 +129,8 @@ type Events = { call: Call[]; "messages.update": Update[]; "messages.upsert": Up
 // The calls ops-wa makes on a Baileys socket, so a test hands it a fake one.
 export type Sock = {
   ev: { on<K extends keyof Events>(name: K, fn: (arg: Events[K]) => void): void }
+  // every group this number is in, by its id
+  groupFetchAllParticipating(): Promise<Record<string, GroupInfo>>
   sendMessage(jid: string, content: Content): Promise<unknown>
   updateProfilePicture(jid: string, content: Buffer): Promise<unknown>
   // the linked device's own chat ids, which a vote on its poll is encrypted with
@@ -125,6 +140,11 @@ const NOT_CONNECTED = "ops-wa is not connected to WhatsApp now; try again in a m
 // The socket the sender holds for the running ops-wa: each call goes to the live socket `current` names, which is set after the sender and changes on a reconnect, so `user` reads it afresh.
 export const liveSock = (current: () => Sock | undefined): Sock => ({
   ev: { on: () => {} },
+  groupFetchAllParticipating: () => {
+    const sock = current()
+    if (!sock) throw new Error(NOT_CONNECTED)
+    return sock.groupFetchAllParticipating()
+  },
   sendMessage: (jid, content) => {
     const sock = current()
     if (!sock) throw new Error(NOT_CONNECTED)
@@ -178,6 +198,8 @@ export type Mode = {
   draft?: (bodies: string[]) => Promise<string[]>
   // the send of a pending alert on to the alert number; a bridge with none leaves pending alerts as they are
   escalate?: (body: string) => Promise<string>
+  // the one group wa.group names; a bridge with none drops every group's message
+  group?: Group
   // the Inbox, for its cards on WhatsApp; a bridge with none sends none
   inbox?: Inbox
   // reacts ✅ on one of our own messages in the owner's chat, a settled card's text; a bridge with none marks no card
@@ -373,6 +395,9 @@ const isFrom = ({ remoteJid, remoteJidAlt }: Key, e164: string | undefined) =>
 async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = false) {
   const { fromMe, participant, remoteJid } = m.key
   if (fromMe || !remoteJid) return
+  // the one group returns here, before every path that answers a card, a draft, a question or an alert
+  const group = remoteJid.endsWith("@g.us") ? await io.group?.id() : undefined
+  if (group && group === remoteJid) return fromGroup({ ...io, group: io.group! }, group, m)
   if (late && !isFrom(m.key, io.owner))
     return io.log("ops-wa: a late message from another chat than the owner's stops here")
   if (late && !(await unhandled(io, m)))
@@ -1100,6 +1125,10 @@ async function pass(io: Io & Mode) {
     await escalations({ ...io, escalate: io.escalate }).catch((error: Error) =>
       io.log(`ops-wa: the pending alerts: ${error.message}`),
     )
+  if (io.group)
+    await groupPass({ ...io, group: io.group }).catch((error: Error) =>
+      io.log(`ops-wa: the group: ${error.message}`),
+    )
   if (io.catchUp)
     await io.catchUp().catch((error: Error) => io.log(`ops-wa: the held texts: ${error.message}`))
   const now = io.now()
@@ -1364,7 +1393,7 @@ export const windowLeft = (at: number | undefined, now: number): number =>
 // wa status's lines, each number masked to its last 4 digits: whether it has written or been approved, so an alert reaches it, whether a reply can go to it now, as the sender decides, the receipts' lines, each pending alert and the last alert's outcome.
 export async function statusOf(
   dir: string,
-  numbers: { alert: string; owner: string },
+  numbers: { alert: string; group?: string; owner: string },
   now: number,
 ): Promise<string[]> {
   const owner = await readOwn<Wrote>(ownerFile(dir), {})
@@ -1398,6 +1427,7 @@ export async function statusOf(
       ? `${line("owner", "wa.owner", numbers.owner, firstOf(owner, jidOf(numbers.owner)))}; ${replies(windowLeft(owner.ownerAt, now), "its 24 hours for replies are over until it writes")}`
       : line("owner", "wa.owner", "", undefined),
     numbers.alert ? await alertLine(numbers.alert) : line("alert", "wa.alert", "", undefined),
+    await groupStatus(dir, numbers.group ?? ""),
     ...(await receiptLines(dir, numbers)),
     ...(await pendingLines(dir)),
     ...(await lastLines(dir)),
@@ -1418,7 +1448,7 @@ const receiptsFile = (dir: string) => join(dir, "receipts.json")
 // proto.WebMessageInfo.Status's DELIVERY_ACK and READ; PLAYED, a voice note's, is past READ
 const DELIVERED = 3
 const READ = 4
-// Pure: the receipts in a messages.update for messages from this number, at the receipt's own time or now; a read is a delivery too. Baileys sends a group's receipts on message-receipt.update, and ops-wa sends to no group.
+// Pure: the receipts in a messages.update for messages from this number, at the receipt's own time or now; a read is a delivery too. Baileys sends a group's receipts on message-receipt.update, which ops-wa does not read.
 const receiptsOf =
   (now: number) =>
   ({ key, update }: Update): Receipt[] => {
@@ -1582,6 +1612,11 @@ export function sender(
     // wa.alertDelayMinutes, read afresh for each alert
     delay?: () => Promise<number>
     device: string
+    // wa.group, read afresh for each post, and an Inbox card by the id a session names; a sender with none posts in no group
+    group?: {
+      card: (key: string) => Promise<GroupCard | undefined>
+      id: () => Promise<string>
+    }
     // where a failed write to the chat record is logged, by kind and code
     log?: (line: string) => void
     // reads the photo wa photo names from the outbox (photo.ts); a sender with none sets no photo, and loads no image library
@@ -2126,6 +2161,19 @@ export function sender(
     })
     return "set"
   }
+  // the owner's sent draft as one message in the one group, by its card's id alone, its words and the owner's Send read from the Inbox itself: claimed before it goes, so it posts once (group.ts)
+  const groupNow = async (key: string): Promise<Out> => {
+    if (!io.group) throw new Error("this sender posts in no group")
+    const { jid, text } = await claimPost(io, {
+      card: await io.group.card(key),
+      group: await io.group.id(),
+      groups: Object.values(await io.sock.groupFetchAllParticipating()),
+      refusal: refusalOf,
+    })
+    const typed = typingMs(text.length, io.random)
+    const id = await paced(null, SEND.gapMs, jid, { linkPreview: null, text }, typed)
+    return { ids: id ? [id] : [], said: "posted in the group" }
+  }
   // a card's decision pinned in the owner's chat for 7 days, or with off unpinned: the gap alone, no typing time, never counted as an answer, and inside the owner's 24 hours alone; the id of the message that carried the pin or the unpin, which a refusal of it names
   const pinNow = async (id: string, off: boolean) => {
     const owner = await readOwn<Wrote>(ownerFile(io.dir), {})
@@ -2166,6 +2214,7 @@ export function sender(
       // the same send, with the ids of the messages it sent, which an edit or a delete names
       out: (body: string, kind: Kind, source?: string, extra: Extra = {}) =>
         queued(() => anySend(body, kind, source, extra)),
+      group: (key: string) => queued(() => groupNow(key)),
       mark: (id: string) => queued(() => markNow(id)),
       // the result line of a step's run, which can end minutes after its yes, so it never reads as the dispatcher's answer to a message that came meanwhile (ADR 0048)
       result: (line: string) =>
