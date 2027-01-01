@@ -274,7 +274,7 @@ const main = async () => {
     { photo: send.groupPhoto, text: send.groupText },
   )
   const relay = sendAs("wa", true, true)
-  // the alert number's lines go under their own tag, [ops-wa-data], so none reads as the owner's [ops-wa]
+  // the alert number's and the group's lines go under their own tag, [ops-wa-data], so none reads as the owner's [ops-wa]
   const relayData = sendAs("wa-data", true, true)
   const seconds = () => Date.now() / 1000
   const config = configDirOf(process.env)
