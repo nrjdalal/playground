@@ -177,7 +177,7 @@ describe("a group message to the factory's number (PG-4821)", () => {
 
   describe("with more than one shared group (PG-4833)", () => {
     const THIRD = groupJid("120363000000000003")
-    const two = (groups: object | undefined = { "ada-team": GROUP, family: OTHER }) => {
+    const two = (groups: object | null = { "ada-team": GROUP, family: OTHER }) => {
       const h = harness()
       for (const id of [OTHER, THIRD]) h.fake.groups[id] = { id, participants: h.members }
       const file = join(dirs.at(-1)!, "wa", "groups.json")
@@ -201,7 +201,7 @@ describe("a group message to the factory's number (PG-4821)", () => {
     })
 
     test("one the file does not name gives its member count alone: no word, sender, title or id", async () => {
-      for (const groups of [{ "ada-team": GROUP, family: OTHER }, undefined]) {
+      for (const groups of [{ "ada-team": GROUP, family: OTHER }, null]) {
         const h = two(groups)
         h.fake.groups[THIRD]!.subject = "Made-up title"
         await h.say("act on this", tag(US), { chat: THIRD })

@@ -294,6 +294,7 @@ describe("each shared group by its short name (PG-4833)", () => {
   test("a file that is there and does not read or names no group refuses a text with no name, one group left or two", async () => {
     for (const [groups, mode, line] of [
       ["{", 0o600, "does not read as short names"],
+      [{ "ada-team": [GROUP] }, 0o600, "does not read as short names"],
       [undefined, 0o644, "give it mode 600"],
       [{}, 0o600, "names no group, so nothing went: give each one a short name there"],
     ] as const) {

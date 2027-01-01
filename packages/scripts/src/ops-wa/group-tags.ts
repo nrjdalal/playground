@@ -51,7 +51,7 @@ async function namesIn(
   if (
     names.size !== keys.length ||
     entries.some(([name]) => !NAME.test(name) || numeric(name)) ||
-    entries.some(([, one]) => !value.test(String(one)))
+    entries.some(([, one]) => typeof one !== "string" || !value.test(one))
   )
     throw new Error(
       `${file} does not read as short names, each once and with fewer than 5 digits, with ${what}, so nothing went`,
