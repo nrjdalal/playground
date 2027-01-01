@@ -19,6 +19,8 @@ import { CSS } from "@dnd-kit/utilities"
 import {
   type AskQuestion,
   type Choices,
+  type DraftWord,
+  draftWord,
   INSTALL_TEXT,
   multiSelect,
   orderInboxItems,
@@ -58,6 +60,7 @@ import {
   RiInboxUnarchiveLine,
   RiKey2Line,
   RiLockPasswordLine,
+  RiMailLine,
   RiMoneyDollarCircleLine,
   RiMoreLine,
   RiProgress4Line,
@@ -77,6 +80,7 @@ import {
   RiTableLine,
   RiTicketLine,
   RiUserStarLine,
+  RiWhatsappLine,
   RiWindowLine,
   RiZzzLine,
   type RemixiconComponentType,
@@ -277,11 +281,17 @@ const OUTCOME_ICONS: Record<InboxUpdate["outcome"], RemixiconComponentType> = {
   shipped: RiShipLine,
 }
 
+const DRAFT_ICONS: Record<DraftWord, RemixiconComponentType> = {
+  Draft: RiDraftLine,
+  "Linear comment": RiChat3Line,
+  "Mail draft": RiMailLine,
+  "Slack draft": RiSlackLine,
+  "WhatsApp draft": RiWhatsappLine,
+}
+
 const iconOf = (item: InboxItem): RemixiconComponentType =>
   item.kind === "draft"
-    ? kindWord(item) === "Linear comment"
-      ? RiChat3Line
-      : RiSlackLine
+    ? DRAFT_ICONS[draftWord(item.preview)]
     : item.kind === "update"
       ? OUTCOME_ICONS[item.preview.outcome]
       : DECISION_ICONS[item.preview.type]
