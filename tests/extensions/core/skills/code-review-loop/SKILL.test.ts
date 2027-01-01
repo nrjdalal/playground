@@ -63,12 +63,14 @@ describe("code-review-loop checks the look at others' work (#4571)", () => {
 describe("code-review-loop holds a new dependency to its table (PG-4844)", () => {
   test("step 4 and the docs page ask for prior art's table, its figure checked against the lock file", async () => {
     const [ask, done] = await part("New dependency")
-    expect(ask).toContain("the PR body shows **prior art**'s table")
+    expect(ask).toContain(
+      "the PR body shows **prior art**'s table for it, in place of the three parts",
+    )
     expect(ask).toContain("equals what the lock file's diff adds")
-    expect(ask).toContain("A missing table is a should-fix")
+    expect(ask).toContain("A missing table is a should-fix, and so is a wrong figure")
     expect(done).toContain("the figure checked against the lock file")
     expect(await page()).toContain(
-      "A new dependency shows that rule's table, its figure for packages added checked against the lock file, and a missing table is a should-fix",
+      "A new dependency shows that rule's table in place of the three parts, its figure for packages added checked against the lock file, and a missing table or a wrong figure is a should-fix",
     )
   })
 })

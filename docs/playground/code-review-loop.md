@@ -68,7 +68,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
   When the PR moves text out of a file, it greps the old file's name over the whole repo, code comments included, since pointers to the old file can sit anywhere.
 - A new setting, flag or format passes the four checks of the **minimal** rule, and a PR that changes what a new project gets has an owner's first steps tried by hand in a project made from its head.
 - Anything new to us shows the three parts of the **prior art** rule, each link opened.
-- A new dependency shows that rule's table, its figure for packages added checked against the lock file, and a missing table is a should-fix.
+- A new dependency shows that rule's table in place of the three parts, its figure for packages added checked against the lock file, and a missing table or a wrong figure is a should-fix.
 - A reviewer reuses its newest free review clone, one whose PR has merged or closed and whose folder still holds its `.git`.
   `roster.ts holders <old> <its folder>` must exit 1 with the line `no live row holds`: no live row names that PR and no process works in the folder.
   The reviewer moves the clone to `review-<n>` before it checks out PR n, since the nightly clean reads a detached clone's PR from its folder's name.
