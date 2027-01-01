@@ -90,7 +90,7 @@ export const backedUp = (
 ): { needs: boolean; text: string } => {
   if (!copy) return { needs: true, text: off ? "No new backup now" : "Not backed up yet" }
   if (!copy.mine) return { needs: true, text: "Another computer keeps the backup" }
-  if (off) return { needs: true, text: "No new backup now" }
+  if (off || copy.movedTo) return { needs: true, text: "No new backup now" }
   if (copy.stale) return { needs: false, text: "Changed since the last backup" }
   if (!copy.sent) return { needs: false, text: "Backup not sent yet" }
   const today = new Date(copy.at).toDateString() === now.toDateString() ? "today, " : ""
