@@ -55,6 +55,7 @@ import {
   pendingLines,
   reacted,
 } from "./escalate"
+import { tagged } from "./group-tags"
 import { HOUR, OWNER_WINDOW_MS, ownFolder, readOwn, SEND, typingMs, writeOwn } from "./habits"
 import { keep, within } from "./media"
 import {
@@ -71,6 +72,7 @@ import {
 import { incomingLines, receiptLine, recordLines, sentLines, voteLine } from "./record"
 import { alertSeedFile } from "./seed"
 import { type Answered, CONFIRM_MS, type NewMessage, openQuestion, sentFile } from "./setting-set"
+import { claimText, type GroupInfo, pictureRefusal, sharedGroup, UNKNOWN } from "./shared-group"
 import {
   captionOf,
   MEDIA,
@@ -116,6 +118,8 @@ type Events = { call: Call[]; "messages.update": Update[]; "messages.upsert": Up
 // The calls ops-wa makes on a Baileys socket, so a test hands it a fake one.
 export type Sock = {
   ev: { on<K extends keyof Events>(name: K, fn: (arg: Events[K]) => void): void }
+  // every group this number is in, by its id
+  groupFetchAllParticipating(): Promise<Record<string, GroupInfo>>
   sendMessage(jid: string, content: Content): Promise<unknown>
   updateProfilePicture(jid: string, content: Buffer): Promise<unknown>
   // the linked device's own chat ids, which a vote on its poll is encrypted with
@@ -125,6 +129,11 @@ const NOT_CONNECTED = "ops-wa is not connected to WhatsApp now; try again in a m
 // The socket the sender holds for the running ops-wa: each call goes to the live socket `current` names, which is set after the sender and changes on a reconnect, so `user` reads it afresh.
 export const liveSock = (current: () => Sock | undefined): Sock => ({
   ev: { on: () => {} },
+  groupFetchAllParticipating: () => {
+    const sock = current()
+    if (!sock) throw new Error(NOT_CONNECTED)
+    return sock.groupFetchAllParticipating()
+  },
   sendMessage: (jid, content) => {
     const sock = current()
     if (!sock) throw new Error(NOT_CONNECTED)
@@ -1418,7 +1427,7 @@ const receiptsFile = (dir: string) => join(dir, "receipts.json")
 // proto.WebMessageInfo.Status's DELIVERY_ACK and READ; PLAYED, a voice note's, is past READ
 const DELIVERED = 3
 const READ = 4
-// Pure: the receipts in a messages.update for messages from this number, at the receipt's own time or now; a read is a delivery too. Baileys sends a group's receipts on message-receipt.update, and ops-wa sends to no group.
+// Pure: the receipts in a messages.update for messages from this number, at the receipt's own time or now; a read is a delivery too. Baileys sends a group's receipts on message-receipt.update, which ops-wa does not read.
 const receiptsOf =
   (now: number) =>
   ({ key, update }: Update): Receipt[] => {
@@ -1576,7 +1585,7 @@ export const catchUpOf = (held: Held[], zone: string): string => {
 const wordsOf = (content: Content) =>
   "text" in content ? content.text : "caption" in content ? content.caption : undefined
 
-// The one send path, paced by habits.ts's SEND with no hourly cap (ADR 0033), and never a chat's first message: a reply or a card's poll to the owner's number alone within 24 hours of its last message, a guest's reply to the alert number alone within 24 hours of its last, or at any time once the owner approved it (ADR 0034), and an alert once to the owner and once to the alert number, each once that number has written (ADR 0028), the owner first and the alert number after wa.alertDelayMinutes unless it is handled (ADR 0034).
+// The one send path, paced by habits.ts's SEND with no hourly cap (ADR 0033), and never a chat's first message: a reply or a card's poll to the owner's number alone within 24 hours of its last message, a guest's reply to the alert number alone within 24 hours of its last, or at any time once the owner approved it (ADR 0034), and an alert once to the owner and once to the alert number, each once that number has written (ADR 0028), the owner first and the alert number after wa.alertDelayMinutes unless it is handled (ADR 0034); beside them, a text to the one group that holds this number and the owner's, for the dispatcher alone, each text once in 24 hours and with no window of its own (ADR 0055).
 export function sender(
   io: Omit<Io, "relay"> & {
     // wa.alertDelayMinutes, read afresh for each alert
@@ -1622,7 +1631,8 @@ export function sender(
       await writeOwn(sentFile(io.dir), { messages: [...messages, { at: last, id }].slice(-50) })
     }
     const words = wordsOf(content)
-    if (id && words) {
+    // the shared group's text is kept as its claim's hash alone
+    if (id && words && !jid.endsWith("@g.us")) {
       const { messages = [] } = await readOwn<{ messages?: Ours[] }>(oursFile(io.dir), {})
       // an edit gives the edited message its new words, so a reaction on it reads them
       const edited = "edit" in content ? content.edit.id : undefined
@@ -2126,6 +2136,39 @@ export function sender(
     })
     return "set"
   }
+  const groupNow = async () => {
+    const groups = await io.sock.groupFetchAllParticipating().catch(() => {
+      throw new Error("WhatsApp gave no list of groups, so nothing went")
+    })
+    return sharedGroup(Object.values(groups), io.owner)
+  }
+  // one text in the one group that holds this number and the owner's, claimed before it goes, so a second call with the same words posts nothing (shared-group.ts), each @name in it a mention (group-tags.ts)
+  const groupTextNow = async (text: string): Promise<Out> => {
+    const why = refusalOf(text)
+    if (why) throw new Error(why)
+    if (text.length > SEND.partChars)
+      throw new Error(`a text for the group is ${SEND.partChars} characters at most`)
+    const group = await groupNow()
+    const { tags, ...words } = await tagged(dirname(io.dir), text, group)
+    await claimText(io, text)
+    const content = { linkPreview: null, ...words }
+    const typed = typingMs(text.length, io.random)
+    const id = await paced(null, SEND.gapMs, group.id, content, typed).catch(() => {
+      throw new Error(UNKNOWN)
+    })
+    const note = tags.length > 0 ? `, tagged ${tags.join(", ")}` : ""
+    return { ids: id ? [id] : [], said: `sent to the group${note}` }
+  }
+  // that group's picture, from a file in the outbox as photoNow's
+  const groupPhotoNow = async (path: string) => {
+    if (!io.photo) throw new Error("this sender sets no photo")
+    const bytes = await io.photo(outboxDir(dirname(io.dir)), path)
+    const { id } = await groupNow()
+    await io.sock.updateProfilePicture(id, bytes).catch((error: unknown) => {
+      throw new Error(pictureRefusal(error))
+    })
+    return "sent to the group"
+  }
   // a card's decision pinned in the owner's chat for 7 days, or with off unpinned: the gap alone, no typing time, never counted as an answer, and inside the owner's 24 hours alone; the id of the message that carried the pin or the unpin, which a refusal of it names
   const pinNow = async (id: string, off: boolean) => {
     const owner = await readOwn<Wrote>(ownerFile(io.dir), {})
@@ -2178,6 +2221,8 @@ export function sender(
       session: (body: string, kind: Kind, source?: string, extra: Extra = {}) =>
         queued(() => sessionNow(body, kind, source, extra)),
       waiting: (line: string) => queued(() => waitingNow(line)),
+      groupPhoto: (path: string) => queued(() => groupPhotoNow(path)),
+      groupText: (text: string) => queued(() => groupTextNow(text)),
       photo: (path: string) => queued(() => photoNow(path)),
       react: (emoji: string, on: { id?: string; who?: Who }) => queued(() => reactNow(emoji, on)),
     },
