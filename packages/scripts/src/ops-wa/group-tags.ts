@@ -12,9 +12,10 @@ const TAG = new RegExp(
 )
 const NAME = new RegExp(`^${WORD}$`, "u")
 const keyOf = (name: string) => name.normalize("NFC").toLowerCase()
-// a name with 5 digits or more could be a number, so none of it shows
+// a name with 5 digits or more could be a number, so the file holds none and no line shows one
+const numeric = (name: string) => name.replace(/\P{N}/gu, "").length >= 5
 const shown = (names: string[]) =>
-  names.map((name) => `@${name.replace(/\D/g, "").length < 5 ? name : "..."}`).join(", ")
+  names.map((name) => `@${numeric(name) ? "..." : name}`).join(", ")
 
 // group-names.json, the dispatcher's to fill: each short name's number in E.164, read for a text that tags someone alone. No error here shows what it holds.
 async function namesOf(data: string): Promise<Map<string, string>> {
@@ -43,10 +44,11 @@ async function namesOf(data: string): Promise<Map<string, string>> {
   const names = new Map(entries.map(([name, number]) => [keyOf(name), number as string]))
   if (
     names.size !== keys.length ||
-    entries.some(([name, number]) => !NAME.test(name) || !/^\+[1-9]\d{7,14}$/.test(String(number)))
+    entries.some(([name]) => !NAME.test(name) || numeric(name)) ||
+    entries.some(([, number]) => !/^\+[1-9]\d{7,14}$/.test(String(number)))
   )
     throw new Error(
-      `${FILE} does not read as short names, each once, with a number in E.164, so nothing went`,
+      `${FILE} does not read as short names, each once and with fewer than 5 digits, with a number in E.164, so nothing went`,
     )
   return names
 }

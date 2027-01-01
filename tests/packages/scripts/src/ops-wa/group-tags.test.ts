@@ -95,6 +95,7 @@ test.each([
   "x.@ada",
   "x_@ada",
   "x__@ada",
+  "a_@example.com",
   "x+@ada",
   "x-@ada",
   "example.com/@ada",
@@ -137,6 +138,7 @@ test.each([
   ["a number that is not text", '{"ada": 15550100003}'],
   ["a name with a space", `{"ada l": "${ALERT}"}`],
   ["a name twice, spelled the same", `{"ada": "${ALERT}", "ada": "${STRANGER}"}`],
+  ["a name that is a number", `{"1555-010-0003": "${ALERT}"}`],
   ["a name twice, by case", `{"ada": "${ALERT}", "Ada": "${STRANGER}"}`],
 ])("a names file that is %s: nothing goes", async (_, names) => {
   const h = harness(names)
