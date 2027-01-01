@@ -82,6 +82,8 @@ describe("the line at the foot", () => {
   test.each([
     [{}, null, false, /^Backed up today, 9:30/],
     [{ at: new Date(2026, 11, 30, 21, 30).toISOString() }, null, false, /^Backed up .*30.*9:30/],
+    [{ movedTo: "made-up/elsewhere" }, null, true, /^No new backup now$/],
+    [{ movedTo: "made-up/elsewhere", stale: true }, null, true, /^No new backup now$/],
     [{ stale: true }, null, false, /^Changed since the last backup$/],
     [{ sent: false }, null, false, /^Backup not sent yet$/],
     [{ mine: false }, null, true, /^Another computer keeps the backup$/],
