@@ -1219,7 +1219,7 @@ test("09f pr reads over REST when GraphQL is spent, and says so", async () => {
   expect(text).toContain("round 1 3/5")
   expect(text).toContain("comment 1 a.py:3 (ours, author replied, resolution unknown): Off by one.")
   expect(calls.filter((c) => c.includes("graphql")).length).toBe(1)
-  expect(calls.filter((c) => c[0] === "gh").length).toBe(7)
+  expect(calls.filter((c) => c.includes("gh")).length).toBe(7)
 })
 
 // pr's printed lines over REST for these issue comments, no threads or reviews.
@@ -1311,7 +1311,7 @@ test("09h any other GraphQL failure still fails, never falls back", async () => 
     },
   )
   expect(raised).toBe(true)
-  expect(calls.filter((c) => c[0] === "gh").length).toBe(1)
+  expect(calls.filter((c) => c.includes("gh")).length).toBe(1)
 })
 
 test("09i scan reads over REST when GraphQL is spent, and any other failure still fails it", async () => {
@@ -4324,18 +4324,18 @@ test("PG-4083 pr prints the GUARD lines for a guard PR, and says it cannot tell 
   expect(await prOver([], null, "no list here")).toContain("GUARD cannot tell")
 })
 
-// A stand-in gh that logs each start, waits, then answers its last word.
-const withGh = async (body: string, run: (started: () => number) => Promise<void>) => {
+// A stand-in gh that logs its pid at each start, then runs `body`.
+const withGh = async (body: string, run: (started: () => number, dir: string) => Promise<void>) => {
   const dir = scratch()
   const log = join(dir, "log")
   writeFileSync(log, "")
-  writeFileSync(join(dir, "gh"), `#!/bin/sh\necho x >> ${log}\n${body}\n`, { mode: 0o755 })
+  writeFileSync(join(dir, "gh"), `#!/bin/sh\necho $$ >> ${log}\n${body}\n`, { mode: 0o755 })
   const saved = { data: process.env.PLAYGROUND_DATA_DIR, path: process.env.PATH }
   const real = { ...state.io }
   process.env.PLAYGROUND_DATA_DIR = join(dir, "data")
   process.env.PATH = `${dir}:${saved.path}`
   try {
-    await run(() => readFileSync(log, "utf8").split("\n").length - 1)
+    await run(() => readFileSync(log, "utf8").split("\n").length - 1, dir)
   } finally {
     Object.assign(state.io, real)
     process.env.PATH = saved.path
@@ -4356,18 +4356,48 @@ test("14a io.ahead reads together, and io.run then hands each answer on once wit
   })
 })
 
-test("14b a read that fails or hangs ahead throws from io.run, as a call of its own does (#4651)", async () => {
-  await withGh('[ "$1" = bad ] && { echo "HTTP 502" >&2; exit 1; }\nexec sleep 30', async () => {
-    Object.assign(state.io, { ghMs: 300 })
-    const from = performance.now()
-    await state.io.ahead(["gh", "bad"], ["gh", "slow"])
-    expect(performance.now() - from).toBeLessThan(4_000)
+test("14b a read that fails ahead throws from io.run, as a call of its own does (#4651)", async () => {
+  await withGh('echo "HTTP 502" >&2\nexit 1', async (started) => {
+    await state.io.ahead(["gh", "bad"])
     expect(() => state.io.run("gh", "bad")).toThrow("gh bad failed: HTTP 502")
-    expect(() => state.io.run("gh", "slow")).toThrow("gh unreachable: gh timed out after 0.3 s")
+    expect(started()).toBe(1)
   })
 })
 
-test("14b while the gh watch says gh is down, io.ahead starts no call (#4651)", async () => {
+test("14c a plain read that hangs ahead is late, and a paged one is asked again under its own cap (#4651)", async () => {
+  await withGh('[ -e "$0.answers" ] && { echo again; exit; }\nexec sleep 15', async (_, dir) => {
+    Object.assign(state.io, { ghMs: 300 })
+    await state.io.ahead(["gh", "plain"], ["gh", "paged", "--paginate"])
+    writeFileSync(join(dir, "gh.answers"), "")
+    expect(() => state.io.run("gh", "plain")).toThrow("gh unreachable: gh timed out after 0.3 s")
+    expect(state.io.run("gh", "paged", "--paginate").trim()).toBe("again")
+    const alive = () =>
+      readFileSync(join(dir, "log"), "utf8")
+        .split("\n")
+        .filter((pid) => {
+          try {
+            return pid && process.kill(Number(pid), 0)
+          } catch {
+            return false
+          }
+        })
+    for (let i = 0; i < 100 && alive().length; i++) await Bun.sleep(50)
+    expect(alive()).toEqual([])
+  })
+})
+
+test("14d when GitHub hangs, fresh says so at the plain cap, its paged reads too (#4651)", async () => {
+  await withGh("exec sleep 15", async () => {
+    Object.assign(state.io, { ghMs: 300 })
+    const from = performance.now()
+    await expect(state.cmdFresh("acme/archive", "160", READ_AT, "0".repeat(12))).rejects.toThrow(
+      "gh unreachable: gh timed out after 0.3 s",
+    )
+    expect(performance.now() - from).toBeLessThan(10_000)
+  })
+}, 30_000)
+
+test("14e while the gh watch says gh is down, io.ahead starts no call (#4651)", async () => {
   await withGh("exit 0", async (started) => {
     const tick = join(process.env.PLAYGROUND_DATA_DIR!, "ops", "tick")
     mkdirSync(tick, { recursive: true })
@@ -4379,12 +4409,13 @@ test("14b while the gh watch says gh is down, io.ahead starts no call (#4651)", 
   })
 })
 
-test("14c pr and fresh start their reads together and ask for nothing twice (#4651)", async () => {
+test("14f pr and fresh start their reads together and ask for nothing twice (#4651)", async () => {
   const settings = (reviewers: string[]) => (key: string) =>
     JSON.stringify({ value: key === "github.reviewers" ? reviewers : [] })
   const reads = async (command: () => Promise<void>, reviewers: string[]) => {
     const ahead: string[] = []
     const asked: string[] = []
+    const settled: string[] = []
     const pr = {
       body: "",
       comments: { nodes: [], pageInfo: {} },
@@ -4398,7 +4429,10 @@ test("14c pr and fresh start their reads together and ask for nothing twice (#46
     const log = console.log
     await withIo(
       (...args: string[]) => {
-        if (args[0] === "playground") return settings(reviewers)(args.at(-1)!)
+        if (args[0] === "playground") {
+          settled.push(args.at(-1)!)
+          return settings(reviewers)(args.at(-1)!)
+        }
         if (args.includes("gh")) asked.push(args.join(" "))
         if (args.includes("graphql"))
           return JSON.stringify({
@@ -4421,6 +4455,7 @@ test("14c pr and fresh start their reads together and ask for nothing twice (#46
       },
     )
     expect(new Set(asked).size).toBe(asked.length)
+    expect(new Set(settled).size).toBe(settled.length)
     return { ahead: ahead.sort(), asked: asked.sort() }
   }
   const pr = () => state.cmdPr("acme/archive", "160")

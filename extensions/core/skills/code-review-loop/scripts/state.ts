@@ -254,18 +254,26 @@ export const io = {
     await Promise.all(
       calls.map(async (args) => {
         const run = Bun.spawn(args, { env: process.env, stderr: "pipe", stdout: "pipe" })
-        let late = false
-        const timer = setTimeout(() => {
-          late = true
-          run.kill()
-        }, ghCap(args))
-        const [stdout, stderr, code] = await Promise.all([
+        let timer: Timer | undefined
+        const cut = new Promise<null>((done) => {
+          timer = setTimeout(() => {
+            run.kill()
+            done(null)
+          }, io.ghMs)
+        })
+        const read = Promise.all([
           new Response(run.stdout).text(),
           new Response(run.stderr).text(),
           run.exited,
         ])
+        const ended = await Promise.race([read, cut])
         clearTimeout(timer)
-        early.set(args.join("\0"), { code, late, stderr, stdout })
+        const words = args.join("\0")
+        // A paged read cut here is asked again by run(), under its own longer cap.
+        if (ended)
+          early.set(words, { code: ended[2], late: false, stderr: ended[1], stdout: ended[0] })
+        else if (!args.includes("--paginate"))
+          early.set(words, { code: 1, late: true, stderr: "", stdout: "" })
       }),
     )
   },
@@ -281,7 +289,7 @@ export const io = {
     const words = args.join("\0")
     const read = early.get(words)
     early.delete(words)
-    const { code, late, stderr, stdout } = read ?? now(args, gh ? { timeout } : {})
+    const { code, late, stderr, stdout } = read ?? runNow(args, gh ? { timeout } : {})
     if (late) {
       const beat = ghDown()
       const why = beat?.includes("keyring") ? beat : `gh timed out after ${timeout / 1000} s`
@@ -795,7 +803,7 @@ export const restScanPr = (view: Json, comments: Json[]): Json => ({
 
 const ghCap = (args: string[]): number => (args.includes("--paginate") ? io.ghPagedMs : io.ghMs)
 
-const now = (args: string[], cap: { timeout?: number }): Ended => {
+const runNow = (args: string[], cap: { timeout?: number }): Ended => {
   const out = Bun.spawnSync(args, { env: process.env, stderr: "pipe", stdout: "pipe", ...cap })
   return {
     code: out.exitCode ?? 1,
@@ -840,9 +848,15 @@ export const countsOn = (listed: string[], me: string, repo: string): boolean =>
 const mains = new WeakMap<typeof io.run, string>()
 const setting = (key: string): string[] =>
   JSON.parse(io.run("playground", "settings", "get", key)).value
+const listed = new WeakMap<typeof io.run, string[]>()
+const reviewersListed = (): string[] => {
+  const reviewers = listed.get(io.run) ?? setting("github.reviewers")
+  listed.set(io.run, reviewers)
+  return reviewers
+}
 export const trustedLogins = (repo: string, me: string): string[] => {
   try {
-    const reviewers = setting("github.reviewers")
+    const reviewers = reviewersListed()
     if (!reviewers.length) return [me]
     const main = mains.get(io.run) ?? io.run(...MAIN_LOGIN).trim()
     mains.set(io.run, main)
@@ -856,7 +870,7 @@ export const trustedLogins = (repo: string, me: string): string[] => {
 // The main login's read, for ahead(): only where trustedLogins will ask for it, so no request is added.
 const mainAhead = (): string[][] => {
   try {
-    return setting("github.reviewers").length ? [MAIN_LOGIN] : []
+    return reviewersListed().length ? [MAIN_LOGIN] : []
   } catch {
     return []
   }
