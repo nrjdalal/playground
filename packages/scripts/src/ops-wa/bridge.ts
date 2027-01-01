@@ -651,7 +651,8 @@ async function fromAlert(io: Io & Mode, alert: string, m: Incoming) {
 // group-heard.json, the bridge's queue's: when each group's messages to us came, the last hour's, so a busy one fills neither the dispatcher's transcript nor WhatsApp's list call
 const groupHeardFile = (dir: string) => join(dir, "group-heard.json")
 export const GROUP_HOUR = 20
-const GROUP_LIST_MS = 10_000
+// the owner's messages wait behind the list, so its time is short
+const GROUP_LIST_MS = 5_000
 // The line the dispatcher reads for a group message to ops-wa's number, under the alert number's tag, each outside word inside its JSON; with no entry, a sender the names file does not name, it holds no word of theirs.
 export const groupLine = (at: number, entry?: object, until?: number) => {
   const when = new Date(at).toISOString()
