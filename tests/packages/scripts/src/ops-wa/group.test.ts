@@ -12,7 +12,13 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { bridge, groupLine, sender } from "../../../../../packages/scripts/src/ops-wa/bridge"
+import { makeEventBuffer } from "../../../../../packages/scripts/node_modules/baileys"
+import {
+  bridge,
+  groupLine,
+  sender,
+  type Sock,
+} from "../../../../../packages/scripts/src/ops-wa/bridge"
 import {
   BUNDLE_MS,
   DAY_MAX,
@@ -708,6 +714,111 @@ describe("each group the owner created, read whole (PG-4808)", () => {
     await h.say("our own words", { from: US, fromMe: true })
     await h.pass(QUIET_MS)
     expect(h.data).toEqual([])
+  })
+
+  describe("read as it arrived, through the library's own event buffer", () => {
+    const quiet = () => {}
+    const logger = { debug: quiet, error: quiet, info: quiet, trace: quiet, warn: quiet }
+    const words = (text: string) => ({ conversation: text })
+    const mended = (text: string) => ({ message: { editedMessage: { message: words(text) } } })
+    const buffered = (type: string) => {
+      const h = harness()
+      const ev = makeEventBuffer({ ...logger, child: () => logger, level: "silent" } as never)
+      h.watched.attach({ ...h.fake.sock, ev } as unknown as Sock)
+      const of = (from: string, id: string, message: object, group = TEAM) => ({
+        ...h.fake.message(group, "", { id, participant: from }),
+        message,
+      })
+      return {
+        ev,
+        h,
+        sent: (...args: Parameters<typeof of>) =>
+          ev.emit("messages.upsert", { messages: [of(...args)], type } as never),
+        // what the library does with an edit or a delete: an update under the id it names
+        update: (from: string, id: string, change: object, group = TEAM) =>
+          ev.emit("messages.update", [
+            { key: of(from, id, {}, group).key, update: { ...change, key: of(from, "x", {}).key } },
+          ] as never),
+      }
+    }
+    const read = async (h: ReturnType<typeof harness>) => {
+      await h.watched.idle()
+      await h.pass(QUIET_MS)
+      return h.rows().map(({ edits, from, id, text }) => [from ?? "someone", id, text, edits])
+    }
+
+    // notify: two messages inside the 100 ms; append: the catch-up after a restart
+    test.each(["notify", "append"])("each keeps its own words and writer (%s)", async (type) => {
+      for (const first of [false, true]) {
+        const { ev, h, sent, update } = buffered(type)
+        const live = ev.createBufferedFunction(async () => {
+          const changes = () => {
+            update(MAL, "in1", mended("mal's words"))
+            update(MAL, "in2", { message: null })
+          }
+          if (first) changes()
+          sent(ADA, "in1", words("first"))
+          sent(ADA, "in2", words("second"))
+          sent(MAL, "e1", edit("in1", "mal's words"))
+          sent(MAL, "e2", gone("in2"))
+          if (!first) changes()
+          sent(MAL, "in1", words("mal's own"))
+          sent(ADA, "e3", edit("in2", "second, mended"))
+          update(ADA, "in2", mended("second, mended"))
+        })
+        if (type === "append") ev.buffer()
+        await live()
+        ev.flush()
+        expect(await read(h)).toEqual([
+          ["ada", "in1", "first", undefined],
+          ["ada", "in2", "second", undefined],
+          ["someone", "in1", "mal's own", undefined],
+          ["ada", "e3", "second, mended", "in2"],
+        ])
+        expect(h.data).toHaveLength(1)
+        ev.destroy()
+      }
+    })
+
+    test("an edit inside an edit changes nobody's words", async () => {
+      const { ev, h, sent, update } = buffered("notify")
+      ev.buffer()
+      sent(ADA, "in1", words("first"))
+      update(MAL, "in1", { message: { editedMessage: { message: edit("in0", "mal's words") } } })
+      ev.flush()
+      expect(await read(h)).toEqual([["ada", "in1", "first", undefined]])
+      ev.destroy()
+    })
+
+    test("a tag in a group not read whole keeps its words", async () => {
+      const { ev, h, sent, update } = buffered("notify")
+      ev.buffer()
+      sent(ADA, "in1", toUs("ada's ask"), THEIRS)
+      update(MAL, "in1", { message: { editedMessage: { message: toUs("mal's ask") } } }, THEIRS)
+      ev.flush()
+      await h.watched.idle()
+      expect(h.data).toHaveLength(1)
+      expect(h.data[0]).toContain("ada's ask")
+      ev.destroy()
+    })
+
+    test("a message is read with no batch, and a batch alone is not read", async () => {
+      const { ev, h, sent } = buffered("notify")
+      ev.buffer()
+      sent(ADA, "in1", words("first"))
+      ev.destroy()
+      expect(await read(h)).toEqual([["ada", "in1", "first", undefined]])
+      let hand = (_: never) => {}
+      const on = (name: string, fn: typeof hand) => void (name === "messages.upsert" && (hand = fn))
+      h.watched.attach({ ...h.fake.sock, ev: { emit: quiet, on } } as unknown as Sock)
+      hand({
+        messages: [h.fake.message(TEAM, "second", { participant: ADA })],
+        type: "notify",
+      } as never)
+      await h.watched.idle()
+      await h.pass(QUIET_MS)
+      expect(h.data).toHaveLength(1)
+    })
   })
 
   test("two people's messages under one id both arrive", async () => {

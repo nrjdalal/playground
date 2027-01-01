@@ -34,6 +34,7 @@ export function fakeSocket(registered = true) {
       calls.push("end")
     },
     ev: {
+      emit: (name: string, arg: unknown): unknown => ev.emit(name, arg),
       on: (name: string, fn: (arg: never) => void) =>
         void ev.on(name, fn as (arg: unknown) => void),
     },
@@ -67,7 +68,7 @@ export function fakeSocket(registered = true) {
         lastDisconnect: { error: { output: { statusCode } } },
       }),
     groups,
-    emit: (name: string, payload: unknown) => ev.emit(name, payload),
+    emit: (name: string, payload: unknown) => sock.ev.emit(name, payload),
     message,
     open: () => ev.emit("connection.update", { connection: "open" }),
     pairings,
@@ -77,6 +78,6 @@ export function fakeSocket(registered = true) {
     setClock: (fn: () => number) => (clock = fn),
     sock,
     upsert: (messages: unknown[], type = "notify") =>
-      ev.emit("messages.upsert", { messages, type }),
+      sock.ev.emit("messages.upsert", { messages, type }),
   }
 }

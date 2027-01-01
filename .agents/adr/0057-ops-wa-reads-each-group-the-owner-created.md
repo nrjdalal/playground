@@ -18,7 +18,7 @@ By [ADR 0015](0015-versions-the-old-one-stays-the-latest-is-used.md) this ADR st
 
 ## Consequences
 
-- The words of everyone in such a group are in the dispatcher's transcript on this machine. A state file holds them until their bundle goes, and the relay's queue file for about an hour after, both on this machine alone, and no log line does.
+- The words of everyone in such a group are in the dispatcher's transcript on this machine. A state file holds them until their bundle goes, and the relay's queue file after that, both on this machine alone, and no log line does.
 - The escapes stop a forged tag, not a well-written request. What holds there is the tag rule: no data line answers a card or sets a setting.
 - After a restart a post can quote only what came since.
 - A changed copy of a group's file, or a zip with it inside, has another hash. What guards it is that the dispatcher alone names the file.

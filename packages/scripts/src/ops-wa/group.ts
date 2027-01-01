@@ -199,7 +199,7 @@ export const fromGroup = async (dir: string, bytes: Uint8Array): Promise<boolean
 }
 
 const ONLY = "ops-wa keeps a photo or a PDF alone"
-// A photo or a PDF kept beside the owner's own files, known by its first bytes, never by the type or the name its sender gave; else why it was not kept. The day's files and bytes count for all groups together.
+// A photo or a PDF kept beside the owner's own files, known by its first bytes, whatever type or name its sender gave; else why it was not kept. The day's files and bytes count for all groups together.
 async function fileOf(io: Io, m: Incoming, part: Part, kind: string) {
   // a photo sent as a document is a photo too
   const known = /^(application\/pdf|image\/)/.test(str(part?.mimetype) ?? "")

@@ -49,7 +49,7 @@ import { APPROVALS, approvalsOf, cardNight, type CardState, type Kept } from "./
 const GB = 1024 ** 3
 // How long an ended row keeps its scratch/ and scratchpad/ folders after its newest closes/<name> record, whatever its endReason, since a resume can bring it back.
 const CLOSE_KEEP_MS = 7 * 86_400_000
-// How long a file the owner sent over WhatsApp stays in <data>/wa/media before it goes to the trash, which keeps it up to 7 days more.
+// How long a file the owner or a group sent over WhatsApp stays in <data>/wa/media before it goes to the trash, which keeps it up to 7 days more.
 const MEDIA_KEEP_MS = 7 * 86_400_000
 const TURBO_CACHE = join(homedir(), ".cache", "turbo", "playground")
 

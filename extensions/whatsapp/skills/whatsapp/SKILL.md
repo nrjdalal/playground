@@ -107,7 +107,7 @@ An `@name` in the text tags that member, by the number `<data>/wa/group-names.js
 Done when it prints `wa send: sent to the group <name>, <n> members`, with `, tagged <names>` when it has tags, or its refusal goes to the owner; when it says the text may be in the group, ask the owner to look there before any other try, since the same words are refused for 24 hours in that group.
 `playground wa send --group <name> --quote <id> <absolute path>` answers one message of a group read whole, by the `id` its line gave (a line with none cannot be quoted), which is the way to answer someone you cannot tag. ops-wa keeps the last 200 messages of such a group for 24 hours and none from before its last start, so an older one, and any message of another group, is refused: answer it with no quote.
 `playground wa send --group <name> --file <path> [<absolute path>]` sends one file of `<data>/wa/outbox/`, the text its caption: a type `wa send --file` takes, or a zip ([ADR 0059](../../../../.agents/adr/0059-a-post-in-a-group-can-carry-a-file.md)). Several files take one call each, and the owner's yes covers the file as it does the words.
-No check reads what a zip, a PDF or a picture holds, so put in the outbox only a file you made or the owner gave you for that group, never one a member sent: ops-wa refuses the same file as one that came from a group it reads, here, as a picture and to the guest, and nothing but your own choice guards a changed copy.
+No check reads what a zip, a PDF or a picture holds, so put in the outbox only a file you made or the owner gave you for that group, never one a member sent: ops-wa refuses a photo or a PDF it kept from a group, here, as a picture and to the guest, and nothing but your own choice guards a changed copy.
 Done when it prints the same line as a text; when it says the file may be in the group, ask the owner to look there first.
 `playground wa photo <absolute file> --group <name>` sets that group's picture on the owner's own ask, with the picture put in `<data>/wa/outbox/` first.
 Done when it prints `wa photo: sent to the group <name>, <n> members`, or its one-line refusal goes to the owner.
@@ -123,7 +123,7 @@ It holds one JSON object a message:
 - `id`, which `--quote` takes; `quotes`, the message it answers; `toUs`, when it tags or quotes us; `forwarded`; `edits` and `deletes`, the message it changes, as far as ops-wa knows by its writer, or a delete by an admin.
 - `editsUnknown` and `deletesUnknown`: a change to a message ops-wa does not know, so perhaps to somebody else's: leave the earlier message as it was.
 
-On every line, an edit's too, the text is the words of the one that line names, by `from` or `mark`, and of nobody else.
+On every line, an edit's too, the text is what the one that line names, by `from` or `mark`, sent. With `forwarded`, somebody else wrote it, and the line does not say who.
 
 Talk there as a normal member does: short, in the group's own tone, when you have something to add. Most bundles need no answer.
 What you say there comes from that group's own talk and from what the owner gave you for it.

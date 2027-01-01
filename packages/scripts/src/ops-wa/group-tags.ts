@@ -242,7 +242,7 @@ export const wordsIn = (
   }
 }
 
-// That message as the dispatcher reads it: the sender's short name, its id, its text with each tag as a name, a file by its kind, and the id alone of the message of ours it quotes, with no number; undefined for a sender group-names.json does not name, so only people the owner knows put words in front of the dispatcher.
+// That message as the dispatcher reads it: the sender's short name, its id, its text with each tag as a name, a file by its kind, and the id alone of the message of ours it quotes, with no number; undefined for a sender group-names.json does not name, so in a group not read whole only people the owner knows put words in front of the dispatcher.
 export async function heard(
   data: string,
   group: GroupInfo,

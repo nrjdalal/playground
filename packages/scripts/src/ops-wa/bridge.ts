@@ -148,7 +148,10 @@ type Events = {
 }
 // The calls ops-wa makes on a Baileys socket, so a test hands it a fake one.
 export type Sock = {
-  ev: { on<K extends keyof Events>(name: K, fn: (arg: Events[K]) => void): void }
+  ev: {
+    emit: (name: string, arg: unknown) => unknown
+    on<K extends keyof Events>(name: K, fn: (arg: Events[K]) => void): void
+  }
   // every group this number is in, by its id
   groupFetchAllParticipating(): Promise<Record<string, GroupInfo>>
   sendMessage(jid: string, content: Content): Promise<unknown>
@@ -159,7 +162,7 @@ export type Sock = {
 const NOT_CONNECTED = "ops-wa is not connected to WhatsApp now; try again in a minute"
 // The socket the sender holds for the running ops-wa: each call goes to the live socket `current` names, which is set after the sender and changes on a reconnect, so `user` reads it afresh.
 export const liveSock = (current: () => Sock | undefined): Sock => ({
-  ev: { on: () => {} },
+  ev: { emit: () => {}, on: () => {} },
   groupFetchAllParticipating: () => {
     const sock = current()
     if (!sock) throw new Error(NOT_CONNECTED)
@@ -1296,6 +1299,8 @@ async function pass(io: Io & Mode) {
   }
 }
 
+const ofGroup = (m: Incoming) => !!m.key.remoteJid?.endsWith("@g.us")
+
 // One bridge per process, so one queue writes its state files across every reconnect and handles the owner's messages in the order they came. The groups have a queue of their own.
 export function bridge(io: Io & Mode) {
   let chain = Promise.resolve()
@@ -1329,17 +1334,25 @@ export function bridge(io: Io & Mode) {
       // not groups.update, which Baileys sends for every group each time the list is asked for
       sock.ev.on("group-participants.update", list.changed)
       sock.ev.on("groups.upsert", list.changed)
+      // each group message is read as it arrives, from a copy of its own, and never from the batch Baileys hands on later
+      const emit = sock.ev.emit.bind(sock.ev)
+      sock.ev.emit = (name, arg) => {
+        if (name === "messages.upsert") {
+          const { messages, type } = arg as Upsert
+          for (const m of messages.filter((m) => ofGroup(m) && !m.key.fromMe)) {
+            const copy = { ...m }
+            groupQueue(() =>
+              inGroup({ ...io, talk }, copy, sock.user, list.groups, type !== "notify"),
+            )
+          }
+        }
+        return emit(name, arg)
+      }
       sock.ev.on("messages.upsert", ({ messages, type }) => {
         queue(() => pinSignals(io, messages.map(fromMessage)))
         // "append" holds the messages that waited while ops-wa was not connected, beside its own sends
         for (const m of messages) {
-          if (m.key.remoteJid?.endsWith("@g.us")) {
-            if (!m.key.fromMe)
-              groupQueue(() =>
-                inGroup({ ...io, talk }, m, sock.user, list.groups, type !== "notify"),
-              )
-            continue
-          }
+          if (ofGroup(m)) continue
           const id = m.key.id ?? ""
           if (type !== "notify" && id && !m.message && isFrom(m.key, io.owner)) wordless.add(id)
           const late = type !== "notify" || wordless.has(id)
