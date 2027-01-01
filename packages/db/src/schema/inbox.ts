@@ -3,7 +3,7 @@ import { integer, pgTable, text, timestamp } from "drizzle-orm/pg-core"
 import { jsonb } from "@/columns"
 import { thread } from "@/schema/thread"
 
-// Playground's Inbox: what the factory posts for the owner through bun run ask, a decision to approve, a Slack draft to send or an outcome to read. It lives only in the dashboard's local Postgres on 127.0.0.1. Each column's shape is checked by the zod schemas in api/hono/src/lib/dashboard/inbox.ts, not by a database constraint.
+// Playground's Inbox: what the factory posts for the owner through bun run ask, a decision to approve, a draft to send or an outcome to read. It lives only in the dashboard's local Postgres on 127.0.0.1. Each column's shape is checked by the zod schemas in api/hono/src/lib/dashboard/inbox.ts, not by a database constraint.
 export const inboxItem = pgTable("inbox_item", {
   // What the owner chose, once chosen: { at, choice, editedText? }.
   answer: jsonb("answer"),

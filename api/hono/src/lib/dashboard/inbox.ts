@@ -10,6 +10,7 @@ import {
   answerPayloadSchema,
   choicesOf,
   CLOCKS_STOPPED_AT,
+  draftWord,
   HEX64,
   MAX_OPTIONS,
   multiSelect,
@@ -95,7 +96,7 @@ import { ID_PATTERN } from "./attachments"
 import { checkoutRoot, currentSource, type DashboardSource } from "./fixture"
 import { OWNER_APPS } from "./owner-apps"
 
-// Playground's Inbox: what the factory posts for the owner, one row of inbox_item each, through the bun run ask CLI alone. A decision previews exactly what Approve does, a draft is a Slack message or Linear comment to send, and an update is an outcome to read. The dashboard records his answer and types it into the posting session through deliver(); the dashboard itself never sends a message, merges or files anything, sharing only a Slack send's files (filesToUpload) and running only the step an accept's, a clone's, an apps change's, a grant's, a guard setting's, an own account change's or a root step's Approve names (stepOf). Nothing here imports the API's env or an @/ path, so the CLI runs from any shell and the web reads its types.
+// Playground's Inbox: what the factory posts for the owner, one row of inbox_item each, through the bun run ask CLI alone. A decision previews exactly what Approve does, a draft is a message to send, a mail, a Slack or WhatsApp text or a Linear comment, and an update is an outcome to read. The dashboard records his answer and types it into the posting session through deliver(); the dashboard itself never sends a message, merges or files anything, sharing only a Slack send's files (filesToUpload) and running only the step an accept's, a clone's, an apps change's, a grant's, a guard setting's, an own account change's or a root step's Approve names (stepOf). Nothing here imports the API's env or an @/ path, so the CLI runs from any shell and the web reads its types.
 
 const LIMITS = { changed: 4000, line: 200, link: 4000, name: 120, note: 3000, prs: 50 }
 
@@ -985,14 +986,8 @@ export const isGo = (choice: string): boolean => (GO_CHOICES as readonly string[
 
 export const GO_CHOICES = ["approve", "draft", "edit", "send"] as const
 
-// Pure: whether a draft can be saved as a draft in its app: Slack's own MCP server saves one (slack_send_message_draft), while Linear's API has no mutation that creates a Draft, so a Linear comment, named by its link's host as the card names it, is only sent or discarded.
-export const savesDraft = (preview: InboxDraft): boolean => {
-  try {
-    return !preview.link || new URL(preview.link).hostname !== "linear.app"
-  } catch {
-    return true
-  }
-}
+// Pure: whether a draft can be saved as a draft in its app: Slack's own MCP server saves one (slack_send_message_draft), while Linear's API has no mutation that creates a Draft and no tool here saves another app's, so any other draft is only sent or discarded.
+export const savesDraft = (preview: InboxDraft): boolean => draftWord(preview) === "Slack draft"
 
 // The poster closed its own open item, having decided it another way (`bun run ask settle`): the owner gave no answer, so nothing is delivered.
 export type InboxSettled = {
@@ -1364,7 +1359,9 @@ function answerOf(
   if (action === "clear") return { answer: { choice: action }, status: "cleared" }
   if (action === "discard") return { answer: { choice: action }, status: "discarded" }
   if (action === "draft" && !savesDraft(item.preview)) {
-    return { message: "Linear has no draft API, so this draft is sent or discarded" }
+    return {
+      message: "Only a Slack draft can be saved as a draft, so this one is sent or discarded",
+    }
   }
   if (action === "send" || action === "draft") {
     if (text === "") return { message: "A draft cannot be empty" }
