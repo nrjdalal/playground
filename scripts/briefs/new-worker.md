@@ -64,7 +64,7 @@ Write every PR body, on any repo, upstream ones included, in the pr skill's whol
 Before you spawn your reviewer, run `bun run pr:merge <n> --explain` on a Playground PR and clear its `body` line, and see every check green at your head, since on one day the body gate refused five drafts in round 1 and a red check blocked two.
 A guard change's reviewer starts earlier, on the local commit: playbook's SESSIONS.md, Spawn.
 A PR about a tool or a library carries a **What the docs recommend** part in its Summary: each point of the tool's official docs, linked, and where the change follows or departs from it, with why, so the reader judges the change against its source.
-A PR that brings anything new to us carries **How others do it** beside it, by the **prior art** rule.
+A PR that brings anything new to us carries **How others do it** beside it, and a new dependency its table, by the **prior art** rule.
 When your reviewer asks for a ruling, send it to your lead and build on the lead's answer, since a checker confirms a relayed ruling with the lead before it bends a step, so a ruling of your own costs a round.
 A gap or finding beside your issue goes to your lead as a count and a one-line class, and the lead files it, but a batch-only red test, which you open by SESSIONS.md's Fix pushes and nits, so the PR keeps its scope; an over-allow the PR itself opens, or a bug that blocks it, is the PR's own and is fixed there.
 A doc line cites no issue or PR number, since the PR body's Links carries it.
