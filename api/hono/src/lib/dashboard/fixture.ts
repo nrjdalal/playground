@@ -123,7 +123,7 @@ export function checkoutRoot(from: string = import.meta.dir): string | null {
 export const mainCheckout = (root: string): string =>
   /^(.+)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+$/.exec(root)?.[1] ?? root
 
-// The branch a checkout is on, read once for currentSource: null on a detached HEAD or where git cannot say, undefined when the read gave up on its timeout, so a wedged git is not pinned into the cache.
+// The branch a checkout is on, read once for currentSource: null on a detached HEAD, undefined when the read did not finish, so a wedged git is not pinned into the cache.
 const branchRead = (root: string | null): string | null | undefined => {
   if (!root) return null
   const read = Bun.spawnSync(["git", "symbolic-ref", "--quiet", "--short", "HEAD"], {
@@ -133,8 +133,9 @@ const branchRead = (root: string | null): string | null | undefined => {
     // a wedged git must not hold a test or a request that reaches readsLive()
     timeout: 5_000,
   })
-  if (read.exitCode === null) return undefined
-  return read.exitCode === 0 ? read.stdout.toString().trim() || null : null
+  // 1 is a detached HEAD
+  if (read.exitCode !== 0 && read.exitCode !== 1) return undefined
+  return read.stdout.toString().trim() || null
 }
 
 // The branch a checkout is on, null on a detached HEAD or where git cannot say.
@@ -144,7 +145,7 @@ export function branchOf(root: string | null): string | null {
 
 let checkout: { branch: string | null; root: string } | null = null
 
-// This process's source, from its own branch (read once; a read that gave up on its timeout answers as no branch but stays uncached, so the next call asks git again) and its environment as it is now (the API's entry loads .env before any dashboard code runs, and a test sets PLAYGROUND_LIVE_READS for the live paths it drives).
+// This process's source, from its own branch (read once; a read that did not finish answers as no branch but stays uncached, so the next call asks git again) and its environment as it is now (the API's entry loads .env before any dashboard code runs, and a test sets PLAYGROUND_LIVE_READS for the live paths it drives).
 export const currentSource = (): DashboardSource => {
   if (yes(process.env.PLAYGROUND_HOSTED)) return { kind: "hosted" }
   if (!checkout) {
@@ -158,6 +159,12 @@ export const currentSource = (): DashboardSource => {
 }
 
 export const readsLive = (): boolean => currentSource().kind === "live"
+
+// The source for the secret store, which takes a fixture only where this stack's own set-up proves it one.
+export const provenSource = (): DashboardSource => {
+  const source = currentSource()
+  return checkout ? source : { kind: "refused", reason: "this checkout is no proven fixture" }
+}
 
 // The scratch folder a fixture is written into: inside a worktree's own .turbo (ignored by git and Docker, beside the launcher's record), else the system's temp folder, one per clone, since the trash refuses a folder inside a main checkout. PLAYGROUND_FIXTURE_DIR lets a test keep it elsewhere, as DEV_RECORD does the record, relative to the checkout's root as PLAYGROUND_FIXTURE is, so the launcher and the API, which run from different folders, name the same one.
 export const fixtureDir = (

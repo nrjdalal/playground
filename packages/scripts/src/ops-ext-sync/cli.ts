@@ -63,7 +63,7 @@ const copyStore = () => {
       waits = error instanceof Unread
       problem = waits
         ? `the locked copy waits, and no new one was made: ${(error as Error).message}`
-        : "the locked copy of the secret store was not renewed: look in Settings > Locked copy"
+        : "the locked copy of the secret store was not renewed: open Vault and press the line at its foot"
     }
     if (problem && problem !== said) {
       if (waits) {

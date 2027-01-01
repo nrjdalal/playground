@@ -21,6 +21,11 @@
       "types": "./dist/secret-store.d.mts",
       "bun": "./src/secret-store.ts",
       "default": "./dist/secret-store.mjs"
+    },
+    "./vault-details": {
+      "types": "./dist/vault-details.d.mts",
+      "bun": "./src/vault-details.ts",
+      "default": "./dist/vault-details.mjs"
     }
   },
   "scripts": {

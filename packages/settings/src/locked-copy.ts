@@ -23,6 +23,7 @@ import {
 import { secretIn } from "./secrets"
 import { resolveKey, settingsFor } from "./settings"
 import { settingRows } from "./settings-folder"
+import { type Details, entryOf, readDetails } from "./vault-details"
 
 // The locked copy of the secret store: each item that may travel, locked with age to the public half of a recovery key only the owner has, kept as one doc in the login's scope, so it syncs with the settings and `age -d` opens it. This machine never holds the recovery key: the owner's browser opens the copy's header with it and hands back that one file's own key.
 
@@ -34,7 +35,8 @@ const PAD = 4096
 // One reason for every copy, so the history names nothing that changed.
 const REASON = "a new locked copy"
 
-type Item = ItemName & { value: string }
+// An item with no details keeps the key out, and each part of a row carries the row's own.
+type Item = ItemName & { details?: Partial<Details>; value: string }
 type Plain = { items: Item[]; user: string; version: 1 }
 
 // What this machine keeps of its copy, beside the store and never in a setting, since settings sync and a swapped public half would lock the next copy to a stranger's key: the public half, when it was proved, the repo read as private, the store's time and the names the copy was made at, and the locked file's own hash.
@@ -129,15 +131,19 @@ const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
 export const label = ({ account, service }: ItemName) => `${service} (${account})`
 
-const itemsOf = (store: string, names: ItemName[]): Item[] =>
-  names.map((name) => {
+const itemsOf = (store: string, names: ItemName[]): Item[] => {
+  const entries = readDetails(store)
+  return names.map((name) => {
     const bytes = readItem(store, name)
+    const details = entryOf(entries, name)
     try {
-      return { ...name, value: UTF8.decode(bytes) }
+      const value = UTF8.decode(bytes)
+      return Object.keys(details).length ? { ...name, details, value } : { ...name, value }
     } catch {
       throw new Error(`${label(name)} is not text, so no copy was made`)
     }
   })
+}
 
 const padded = (plain: Plain) => {
   const text = JSON.stringify(plain, null, 2)
@@ -179,14 +185,14 @@ export const openCopy = async (text: string, fileKey: Uint8Array): Promise<Plain
   return JSON.parse(await decrypter.decrypt(armor.decode(text), "text"))
 }
 
-// How many of the store's travelling items the opened copy holds with the same value, of how many: an item on one side alone counts as no match.
+// How many of the store's travelling items the opened copy holds with the same value and details, of how many: an item on one side alone counts as no match.
 export const compareCopy = (
   data: string,
   plain: Plain,
   { store = storeDir(data), user = userInfo().username } = {},
 ): { match: number; total: number } => {
   const now = itemsOf(store, sortStore(data, { store, user }).taken)
-  const key = (item: Item) => JSON.stringify([item.service, item.account, item.value])
+  const key = (item: Item) => JSON.stringify([item.service, item.account, item.value, item.details])
   const held = new Set(plain.items.map(key))
   const match = now.filter((item) => held.has(key(item))).length
   return { match, total: now.length + plain.items.length - match }

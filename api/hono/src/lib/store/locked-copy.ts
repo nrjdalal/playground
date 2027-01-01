@@ -1,5 +1,5 @@
-import { mkdirSync } from "node:fs"
-import { hostname } from "node:os"
+import { existsSync, renameSync } from "node:fs"
+import { hostname, userInfo } from "node:os"
 import { join } from "node:path"
 
 import type { Result } from "@packages/settings"
@@ -22,43 +22,78 @@ import {
   syncing,
 } from "@packages/settings/locked-copy"
 import { itemFile, saveItem, storeChangedAt, storeDir } from "@packages/settings/secret-store"
+import { type Details, saveDetails } from "@packages/settings/vault-details"
 
 // Relative, not @/: the web's tests type-check this file under web/next's own @/ paths.
-import { readsLive } from "../dashboard/fixture"
+import { provenSource } from "../dashboard/fixture"
 import { dataDir } from "../sessions/paths"
 import { NOT_SET_UP } from "./app-words"
 import { checkSettings, hasLogin } from "./extensions"
 
-// Settings > Locked copy: what travels and what stays, by name alone, and the two steps that prove a recovery key: lock the store in memory to its public half, then open that same text with the file key the owner's browser unwrapped, compare, and only then save it. The recovery key itself never reaches this process.
+// The Vault app's backup: what travels and what stays, by name alone, and the two steps that prove a recovery key: lock the store in memory to its public half, then open that same text with the file key the owner's browser unwrapped, compare, and only then save it. The recovery key itself never reaches this process.
 
 // An unproved copy is refused after this long.
 const PENDING_MS = 10 * 60_000
 
+const LUMEN = {
+  folder: "Harbour Notes",
+  login: "lumen@harbour.example",
+  notes: "The database. Two-step codes are on the phone.",
+  website: "https://lumen.example",
+}
+const POSTBOX = { login: "postbox@harbour.example", website: "https://postbox.example" }
+const TICKETBAY = {
+  folder: "Tidepool",
+  login: "ticketbay@tidepool.example",
+  website: "https://ticketbay.example",
+}
+
 // The made-up store a stack that does not read this machine shows, so no test or picture holds a real name.
-const FIXTURE: [string, string, string][] = [
-  ["playground-made-up-mail", "taylor", "made-up-value-one"],
-  ["playground-made-up-hosting", "taylor", "made-up-value-two"],
-  ["playground-made-up-database", "taylor", "made-up-value-three"],
-  ["playground-note-made-up", "taylor", "made-up code one\nmade-up code two"],
-  ["playground-mcp", "made-up-server", "made-up-value-four"],
-  ["made-up-tracker", "taylor", "made-up-value-five"],
+const FIXTURE: [string, string, string, Partial<Details>?][] = [
+  ["playground-atlas-maps", "taylor", "made-up-value-one"],
+  ["playground-brook-models", "taylor", "made-up-value-two"],
+  ["playground-login-harbour-notes-lumen", "taylor", "made-up-password-one", LUMEN],
+  ["playground-login-harbour-notes-postbox", "taylor", "made-up-password-two", POSTBOX],
+  ["playground-login-tidepool-ticketbay", "taylor", "made-up-password-three", TICKETBAY],
+  ["playground-lumen-database-harbour-notes-development", "taylor", "made-up-value-three"],
+  ["playground-lumen-database-harbour-notes-preview", "taylor", "made-up-value-four"],
+  ["playground-lumen-database-harbour-notes-production", "taylor", "made-up-value-five"],
+  ["playground-mcp", "made-up-server", "made-up-value-six"],
+  ["playground-note-harbour-notes-skylark-codes", "taylor", "made-up-0001\nmade-up-0002"],
+  ["playground-postbox-sending-harbour-notes-preview", "taylor", "made-up-value-seven"],
+  ["playground-postbox-sending-harbour-notes-production", "taylor", "made-up-value-eight"],
+  ["playground-ticketbay-payments-tidepool-production", "taylor", "made-up-value-nine"],
+  ["made-up-tracker", "taylor", "made-up-value-ten"],
 ]
 
-export type Source = { store?: string; user?: string }
+export type Source = { store: string; user: string }
 
-const sourceOf = (data: string): Source => {
-  if (readsLive()) return {}
+// The store a read goes to, or thrown while this stack's own set-up does not say which, so made-up items never stand in for the real ones.
+export const sourceOf = (data: string): Source => {
+  const source = provenSource()
+  if (source.kind === "live") return { store: storeDir(data), user: userInfo().username }
+  if (source.kind !== "fixture") throw new Error("This computer's secrets cannot be read now")
   const store = join(data, "fixture-store")
-  if (!storeChangedAt(store)) {
-    mkdirSync(store, { mode: 0o700, recursive: true })
-    for (const [service, account, value] of FIXTURE)
-      saveItem(itemFile(store, { account, service }), value)
+  if (!existsSync(store)) {
+    // moved in whole, so a read from another process never finds half of it; one that came second leaves its own to go with the fixture's folder
+    const made = `${store}.${process.pid}`
+    for (const [service, account, value, details] of FIXTURE) {
+      saveItem(itemFile(made, { account, service }), value)
+      if (details) saveDetails(store, { account, service }, details)
+    }
+    try {
+      renameSync(made, store)
+    } catch (error) {
+      if (!existsSync(store)) throw error
+    }
   }
   return { store, user: "taylor" }
 }
 
+export const live = () => provenSource().kind === "live"
+
 // The name this computer takes in the recovery key's file.
-export const computerName = () => (readsLive() ? hostname().split(".")[0]! : "made-up-computer")
+export const computerName = () => (live() ? hostname().split(".")[0]! : "made-up-computer")
 
 const refuse = (message: string): { message: string; ok: false; status: 409 } => ({
   message,
@@ -94,13 +129,13 @@ const REPLACED =
 
 const NOTHING = { copy: null, stays: [], travels: [] }
 
-// What the section shows: names alone, and how the last copy stands. A stale copy is tried in memory, so the section says why the job could not renew it.
+// What the backup window shows: names alone, and how the last copy stands. A stale copy is tried in memory, so the window says why the job could not renew it.
 export const copyView = async (
   data = dataDir(),
   source = sourceOf(data),
   platform: string = process.platform,
 ): Promise<CopyView> => {
-  if (platform === "darwin" && readsLive())
+  if (platform === "darwin" && live())
     return {
       ...NOTHING,
       off: "On a Mac the secrets sit in its Keychain, and the copy is not there yet",
@@ -129,14 +164,13 @@ export const copyView = async (
       copy = null
       throw new Error(SYNCING)
     }
-    const store = source.store ?? storeDir(data)
     // the store's time needs no settings, so it is told even when they do not read
-    if (state && copy?.mine) copy.stale = storeChangedAt(store) !== state.storeAt
+    if (state && copy?.mine) copy.stale = storeChangedAt(source.store) !== state.storeAt
     const { left, taken } = sortStore(data, source)
     if (state && copy?.mine) {
       const repo = copyRepo(data)
       copy.movedTo = repo === state.repo ? null : repo
-      copy.stale = copyIsOld(state, store, taken)
+      copy.stale = copyIsOld(state, source.store, taken)
     }
     const off =
       copy?.mine && copy.stale

@@ -7,7 +7,6 @@ import { Accounts } from "@/components/settings/accounts"
 import { Extensions } from "@/components/settings/extensions"
 import { Harness } from "@/components/settings/harness"
 import { Jobs } from "@/components/settings/jobs"
-import { LockedCopy } from "@/components/settings/locked-copy"
 import { MacChecks } from "@/components/settings/mac-checks"
 import { Privacy } from "@/components/settings/privacy"
 import { Templates } from "@/components/settings/templates"
@@ -21,7 +20,7 @@ export function SettingsHome() {
     <>
       <PageHeader
         title="Settings"
-        description="Accounts, the harness Alpha runs on, templates, extensions, privacy, the locked copy, jobs and how the Dashboard runs."
+        description="Accounts, the harness Alpha runs on, templates, extensions, privacy, jobs and how the Dashboard runs."
       />
       {allowed ? (
         <div className="flex flex-col gap-6">
@@ -31,7 +30,6 @@ export function SettingsHome() {
           <Templates />
           <Extensions />
           <Privacy />
-          <LockedCopy />
           <Jobs />
         </div>
       ) : (

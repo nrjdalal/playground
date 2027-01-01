@@ -17,6 +17,9 @@ export type ItemName = { account: string; service: string }
 
 export const storeDir = (data: string) => join(data, "secrets", "keychain")
 
+// What the Vault app keeps about the store's items beside their values (vault-details.ts), next to the store.
+export const detailsFile = (store: string) => join(dirname(store), "vault-details.json")
+
 // Each part one file name, its dots encoded too, so no service or account names a folder outside the store.
 const part = (word: string) => encodeURIComponent(word).replaceAll(".", "%2E")
 
@@ -51,12 +54,12 @@ export const itemNames = (store: string): ItemName[] =>
 export const readItem = (store: string, name: ItemName): Buffer =>
   readFileSync(itemFile(store, name))
 
-// When the store last changed, as the newest time on its folders, which a save and a removal move and a read does not; 0 with no store.
+// When the store last changed, as the newest time on its folders, which a save and a removal move and a read does not, and on its details; 0 with no store.
 export const storeChangedAt = (store: string): number =>
   Math.max(
     0,
-    ...[store, ...namesIn(store).map((service) => join(store, service))].map(
-      (dir) => statSync(dir, { throwIfNoEntry: false })?.mtimeMs ?? 0,
+    ...[store, detailsFile(store), ...namesIn(store).map((service) => join(store, service))].map(
+      (path) => statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0,
     ),
   )
 
