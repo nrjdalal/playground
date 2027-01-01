@@ -373,7 +373,75 @@ describe("playground wa alert (#2748)", () => {
       out: [
         "wa status: owner ••••0001: written since 1970-01-01T00:00:00.000Z, so alerts reach it; its 24 hours for replies are over until it writes",
         "wa status: alert: none set (wa.alert)",
+        "wa status: group: none set (wa.group)",
       ].join("\n"),
+    })
+  })
+})
+
+describe("playground wa groups, group and group-send (PG-4808)", () => {
+  const withGroups = async (run: (data: string, asked: string[]) => Promise<void>) => {
+    const { data } = machine("")
+    const asked: string[] = []
+    const none = undefined
+    const server = serve(
+      socketPath(data),
+      async () => "sent",
+      ...([none, none, none, none, none, none] as const),
+      {
+        ask: async (digits) => {
+          asked.push(`ask ${digits}`)
+          return "asked the owner"
+        },
+        list: async () => "000001  Made-up Receipts  4 members",
+        send: async (card) => {
+          asked.push(`send ${card}`)
+          if (card === "i43") throw new Error("the owner has not pressed Send on that draft")
+          return { ids: ["OUT1"], said: "sent" }
+        },
+      },
+    )
+    try {
+      await run(data, asked)
+    } finally {
+      server.stop(true)
+    }
+  }
+
+  test("lists the groups, asks for one by its digits and posts a draft by its id", async () => {
+    await withGroups(async (data, asked) => {
+      expect(await wa(data, ["groups"])).toEqual({
+        code: 0,
+        out: "000001  Made-up Receipts  4 members",
+      })
+      expect(await wa(data, ["group", "000001"])).toEqual({
+        code: 0,
+        out: "wa group: asked the owner",
+      })
+      expect(await wa(data, ["group-send", "i42"])).toMatchObject({ code: 0 })
+      expect(asked).toEqual(["ask 000001", "send i42"])
+    })
+  })
+
+  test("prints ops-wa's refusal and exits 1", async () => {
+    await withGroups(async (data) => {
+      expect(await wa(data, ["group-send", "i43"])).toEqual({
+        code: 1,
+        out: "wa group-send: the owner has not pressed Send on that draft",
+      })
+    })
+  })
+
+  test.each([
+    [["group-send", "hello there"]],
+    [["group-send", "i42", "other words"]],
+    [["group-send"]],
+    [["group", "Made-up Receipts"]],
+    [["groups", "all"]],
+  ])("takes an id alone, never words: %j", async (args) => {
+    await withGroups(async (data, asked) => {
+      expect(await wa(data, args)).toMatchObject({ code: 2 })
+      expect(asked).toEqual([])
     })
   })
 })
