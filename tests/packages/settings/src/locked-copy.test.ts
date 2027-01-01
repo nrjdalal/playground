@@ -6,6 +6,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -17,7 +18,7 @@ import {
   generateIdentity,
   identityToRecipient,
 } from "../../../../packages/settings/node_modules/age-encryption"
-import { extGit, writeFiles } from "../../../../packages/settings/src/folder"
+import { extGit, lockPath, writeFiles } from "../../../../packages/settings/src/folder"
 import {
   compareCopy,
   COPY_KEY,
@@ -286,6 +287,66 @@ describe("the saved copy", () => {
     const before = [readCopy(data), copyState(data)]
     expect(tear).toThrow("it does not read back")
     expect([readCopy(data), copyState(data)]).toEqual(before)
+  })
+
+  // A save in a process of its own, killed once its state is written and its file is not: the file's place for a moment is a pipe nobody reads, so the write waits there.
+  const cutOff = async (data: string, to: string) => {
+    const was = copyState(data)?.copy
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        "-e",
+        `import { mkdirSync } from "node:fs"
+import { copyRepo, lockStore, saveCopy } from ${JSON.stringify(join(import.meta.dir, "../../../../packages/settings/src/locked-copy.ts"))}
+const [data, docs, to, user] = process.argv.slice(1)
+const locked = await lockStore(data, to, { user })
+mkdirSync(docs, { recursive: true })
+Bun.spawnSync(["mkfifo", \`\${docs}/${COPY_KEY}.md.\${process.pid}.tmp\`])
+saveCopy(data, locked, { provedAt: "2026-12-31T00:00:00.000Z", recipient: to, repo: copyRepo(data) })`,
+        data,
+        join(scopeDir(data, ME), "docs"),
+        to,
+        user,
+      ],
+      { env: { ...process.env, PLAYGROUND_LOGIN: ME }, stderr: "inherit" },
+    )
+    const state = join(data, "secrets", "vault.json")
+    const written = () => existsSync(state) && JSON.parse(readFileSync(state, "utf8")).copy !== was
+    for (let waited = 0; waited < 5000 && !written(); waited += 10) await Bun.sleep(10)
+    const cut = written()
+    child.kill("SIGKILL")
+    await child.exited
+    rmSync(join(scopeDir(data, ME), "docs", `${COPY_KEY}.md.${child.pid}.tmp`), { force: true })
+    // the lock a killed process leaves reads as free once it is old
+    const lock = lockPath(data)
+    if (existsSync(lock)) utimesSync(lock, 0, 0)
+    return cut
+  }
+
+  test("a second key's save, killed between its two writes, leaves the first copy in use and the next beat renews it", async () => {
+    const { data, put } = box()
+    const first = await save(data)
+    const file = readCopy(data)
+    const other = await identityToRecipient(await generateIdentity())
+    expect(await cutOff(data, other)).toBe(true)
+    expect(readCopy(data)).toBe(file)
+    expect(copyState(data)).toEqual(first)
+    expect(ownsCopy(data, copyState(data)!)).toBe(true)
+    await Bun.sleep(12)
+    put("playground-new", "made-up-new")
+    expect(await refreshCopy(data, async () => true, { user })).toBe(true)
+    expect(copyState(data)).toMatchObject({ provedAt: first.provedAt, recipient })
+    expect(await fileKeyOf(readCopy(data)!)).toHaveLength(16)
+  })
+
+  test("a first key's save, killed between its two writes, is made again by the next beat", async () => {
+    const { data } = box()
+    expect(await cutOff(data, recipient)).toBe(true)
+    expect(readCopy(data)).toBeNull()
+    expect(await refreshCopy(data, async () => true, { user })).toBe(true)
+    expect(ownsCopy(data, copyState(data)!)).toBe(true)
+    expect(await fileKeyOf(readCopy(data)!)).toHaveLength(16)
   })
 
   test("reads as sent once origin's main holds it", async () => {
