@@ -67,7 +67,7 @@ export function draftWord({ link, to }: { link?: string; to: string }): DraftWor
   if (on("slack.com") || (!link && /^[@#]/.test(to))) return "Slack draft"
   if (on("linear.app")) return "Linear comment"
   if (on("wa.me") || on("whatsapp.com")) return "WhatsApp draft"
-  return MAIL_TO.test(to.trim()) ? "Mail draft" : "Draft"
+  return MAIL_TO.test(to) ? "Mail draft" : "Draft"
 }
 
 // What an Inbox answer tells its poster: one JSON line after this lead, typed through deliver(), so the poster parses it rather than reading prose.

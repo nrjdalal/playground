@@ -365,6 +365,7 @@ describe("draftWord", () => {
       [undefined, "Ada <ada@example.com>", "Mail draft"],
       ["https://example.com/compose", "ada.b+c@mail.example.com", "Mail draft"],
       [undefined, "Ada", "Draft"],
+      [undefined, "ada@example", "Draft"],
       [undefined, "the thread with ada@example.com", "Draft"],
       ["https://example.com/post", "@ada", "Draft"],
       ["https://example.com/post", "#team", "Draft"],
