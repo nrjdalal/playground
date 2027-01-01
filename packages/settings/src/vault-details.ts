@@ -9,6 +9,7 @@ import { absent, detailsFile, type ItemName, saveItem } from "./secret-store"
 const ENVIRONMENTS = ["production", "preview", "development"] as const
 type Environment = (typeof ENVIRONMENTS)[number]
 
+export const NAME_MAX = 80
 const line = (most: number) =>
   z
     .string()
@@ -20,7 +21,7 @@ export const DETAILS = z.strictObject({
   folder: line(80).min(1),
   kind: z.enum(["key", "login", "note"]),
   login: line(200),
-  name: line(80).min(1),
+  name: line(NAME_MAX).min(1),
   notes: z.string().trim().max(4000),
   // opened by a click, so nothing but a web address ever gets in, by the form or by hand
   website: line(500).regex(/^(https?:\/\/[^\s/].*)?$/i),
@@ -58,9 +59,9 @@ export const readDetails = (store: string): Entry[] => {
   }
 }
 
+// What was picked for a row, by the row's own name: a stored item asks by rowOf's.
 export const entryOf = (entries: Entry[], { account, service }: ItemName): Partial<Details> => {
-  const row = rowOf(service).service
-  const found = entries.find((entry) => entry.service === row && entry.account === account)
+  const found = entries.find((entry) => entry.service === service && entry.account === account)
   if (!found) return {}
   const { account: _account, service: _service, ...details } = found
   return details

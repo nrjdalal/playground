@@ -30,7 +30,7 @@ import { relativeTime } from "@/lib/time"
 
 // The key is held here from Make to I have it, and what is typed until it matched, in this component's state alone: never in a query, whose cache outlives the page.
 type Step =
-  | { at: "done"; replaced: boolean; total: number }
+  | { at: "done"; replaced: boolean }
   | { at: "idle" }
   | { at: "shown"; key: string; recipient: string }
   | { at: "typing"; recipient: string }
@@ -71,12 +71,13 @@ export function Backup({ onClose, view }: { onClose: () => void; view: LockedCop
     }
   }
   const { about, title } = HEADS[step.at]
+  const keeps = step.at === "shown" || step.at === "typing"
   return (
-    // a press beside the window would lose a key that is shown once
+    // a press beside the window, or Escape, would lose a key that is shown once
     <Dialog
       open
-      disablePointerDismissal={step.at !== "idle"}
-      onOpenChange={(next) => !next && onClose()}
+      disablePointerDismissal={keeps}
+      onOpenChange={(next, { reason }) => !next && !(keeps && reason === "escape-key") && onClose()}
     >
       <DialogContent className="ph-no-capture max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-md">
         <DialogHeader>
@@ -93,15 +94,15 @@ export function Backup({ onClose, view }: { onClose: () => void; view: LockedCop
           <TypedKey
             recipient={step.recipient}
             onRefused={reread}
-            onSaved={(total) => {
-              setStep({ at: "done", replaced: view.copy !== null, total })
+            onSaved={() => {
+              setStep({ at: "done", replaced: view.copy !== null })
               const saved = justSaved(step.recipient, new Date())
               queryClient.setQueryData<LockedCopyView>(LOCKED_COPY_KEY, saved)
               reread()
             }}
           />
         ) : step.at === "done" ? (
-          <Saved replaced={step.replaced} total={step.total} onDone={onClose} />
+          <Saved replaced={step.replaced} onDone={onClose} />
         ) : (
           <Standing
             failed={failed}
@@ -115,22 +116,13 @@ export function Backup({ onClose, view }: { onClose: () => void; view: LockedCop
   )
 }
 
-export function Saved({
-  onDone,
-  replaced,
-  total,
-}: {
-  onDone: () => void
-  replaced: boolean
-  total: number
-}) {
+export function Saved({ onDone, replaced }: { onDone: () => void; replaced: boolean }) {
   return (
     <>
       <div role="status" className="flex flex-col gap-3 text-xs">
         <p>
-          {total === 1 ? "Your 1 item is" : `All ${total} items are`} in the backup, saved on this
-          computer. It goes to your private GitHub repo with the next settings sync, and the line at
-          Vault&apos;s foot says when it is there.
+          The backup is saved on this computer. It goes to your private GitHub repo with the next
+          settings sync, and the line at Vault&apos;s foot then says &quot;Backed up&quot;.
         </p>
         {replaced && <p>Keep your old recovery key until then.</p>}
       </div>
@@ -155,7 +147,7 @@ export function Standing({
   return (
     <>
       <div className="flex flex-col gap-3 text-xs">
-        <p>{copy ? standing(copy, new Date()) : "Not backed up yet."}</p>
+        {copy ? <p>{standing(copy, new Date())}</p> : off === null && <p>Not backed up yet.</p>}
         {off && <p className="text-warning wrap-anywhere">No new backup now: {off}</p>}
         {stays.length > 0 && (
           <div className="flex flex-col gap-1">
@@ -164,6 +156,7 @@ export function Standing({
             </h3>
             <ul
               aria-label="Not in the backup"
+              tabIndex={0}
               className="max-h-32 overflow-y-auto font-mono wrap-anywhere"
             >
               {stays.map((name) => (
@@ -199,7 +192,7 @@ export function Standing({
 // Pure: how the last copy stands, in one line.
 export const standing = (copy: NonNullable<LockedCopyView["copy"]>, now: Date) => {
   if (!copy.mine)
-    return 'Another computer keeps the copy now, and this one cannot read what is in it. A new recovery key here takes over once this line says "in your repo": keep the old key until then. If it names another computer again, make one more.'
+    return 'Another computer keeps the backup now, and this one cannot read what is in it. To keep it here, make a new recovery key. Keep the old key until the line at Vault\'s foot says "Backed up". If it says "Another computer" again, make one more.'
   const made = `Last copy ${relativeTime(copy.at, now)}, ${copy.sent ? "in your repo" : "saved here, not sent yet"}.`
   const changed = copy.stale ? " Your secrets or settings changed after it." : ""
   const moved = copy.movedTo
@@ -262,8 +255,8 @@ export function ShownKey({
         </div>
         {downloaded && (
           <p role="status">
-            Move this file off this computer, to a USB stick or a password manager, then delete it
-            here.
+            Check the key with this file first. Then move it off this computer, to a USB stick or a
+            password manager, and delete it here.
           </p>
         )}
         {copied && <p role="status">The key is on the clipboard until something else is copied.</p>}
@@ -299,7 +292,7 @@ export function TypedKey({
   recipient,
 }: {
   onRefused: () => void
-  onSaved: (total: number) => void
+  onSaved: () => void
   recipient: string
 }) {
   const [typed, setTyped] = React.useState("")
@@ -314,7 +307,7 @@ export function TypedKey({
     setRefused(null)
     try {
       const { match, saved, total } = await checkKey(typed, recipient)
-      if (saved) return onSaved(total)
+      if (saved) return onSaved()
       setRefused(`${match} of ${total} match, so no copy was saved: press Check again`)
     } catch (error) {
       setRefused((error as Error).message)

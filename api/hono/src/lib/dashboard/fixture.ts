@@ -123,7 +123,7 @@ export function checkoutRoot(from: string = import.meta.dir): string | null {
 export const mainCheckout = (root: string): string =>
   /^(.+)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+$/.exec(root)?.[1] ?? root
 
-// The branch a checkout is on, read once for currentSource: null on a detached HEAD, undefined when the read did not finish, so a wedged git is not pinned into the cache.
+// The branch a checkout is on, read once for currentSource: null on a detached HEAD, undefined when the read failed, so a wedged git is not pinned into the cache.
 const branchRead = (root: string | null): string | null | undefined => {
   if (!root) return null
   const read = Bun.spawnSync(["git", "symbolic-ref", "--quiet", "--short", "HEAD"], {
@@ -145,7 +145,7 @@ export function branchOf(root: string | null): string | null {
 
 let checkout: { branch: string | null; root: string } | null = null
 
-// This process's source, from its own branch (read once; a read that did not finish answers as no branch but stays uncached, so the next call asks git again) and its environment as it is now (the API's entry loads .env before any dashboard code runs, and a test sets PLAYGROUND_LIVE_READS for the live paths it drives).
+// This process's source, from its own branch (read once; a read that failed answers as no branch but stays uncached, so the next call asks git again) and its environment as it is now (the API's entry loads .env before any dashboard code runs, and a test sets PLAYGROUND_LIVE_READS for the live paths it drives).
 export const currentSource = (): DashboardSource => {
   if (yes(process.env.PLAYGROUND_HOSTED)) return { kind: "hosted" }
   if (!checkout) {
@@ -160,7 +160,7 @@ export const currentSource = (): DashboardSource => {
 
 export const readsLive = (): boolean => currentSource().kind === "live"
 
-// The source for the secret store, which takes a fixture only where this stack's own set-up proves it one.
+// The source as this stack's own set-up proves it, which the guards on the agent sign-in ask.
 export const provenSource = (): DashboardSource => {
   const source = currentSource()
   return checkout ? source : { kind: "refused", reason: "this checkout is no proven fixture" }

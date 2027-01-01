@@ -23,7 +23,7 @@ import {
 import { secretIn } from "./secrets"
 import { resolveKey, settingsFor } from "./settings"
 import { settingRows } from "./settings-folder"
-import { type Details, entryOf, readDetails } from "./vault-details"
+import { type Details, entryOf, readDetails, rowOf } from "./vault-details"
 
 // The locked copy of the secret store: each item that may travel, locked with age to the public half of a recovery key only the owner has, kept as one doc in the login's scope, so it syncs with the settings and `age -d` opens it. This machine never holds the recovery key: the owner's browser opens the copy's header with it and hands back that one file's own key.
 
@@ -135,7 +135,7 @@ const itemsOf = (store: string, names: ItemName[]): Item[] => {
   const entries = readDetails(store)
   return names.map((name) => {
     const bytes = readItem(store, name)
-    const details = entryOf(entries, name)
+    const details = entryOf(entries, { ...name, service: rowOf(name.service).service })
     try {
       const value = UTF8.decode(bytes)
       return Object.keys(details).length ? { ...name, details, value } : { ...name, value }
@@ -233,6 +233,8 @@ export const saveCopy = (
         try {
           writeAtomically(file, text)
           if (readCopy(data) !== text) throw new Error("it does not read back")
+          // the save is whole, so a sync that shows the copy before it for a moment never passes that one off as the newest
+          if (before) keep(state)
         } catch (error) {
           if (before) keep(before)
           else rmSync(statePath(data))

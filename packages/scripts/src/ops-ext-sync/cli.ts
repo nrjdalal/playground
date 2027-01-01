@@ -51,7 +51,7 @@ const syncAll = async (ctx: Context) => {
   if (problems.length) throw new Error(problems.join("; "))
 }
 
-// The locked copy of the secret store made again when the store changed, so the sync that follows carries it. A failure is one line to ops, sent again only once it reads otherwise, and stops no sync; it names no item, which Settings does. A copy that waits for a settings file is a line of the run alone, since the watch tells ops of the file.
+// The locked copy of the secret store made again when the store changed, so the sync that follows carries it. A failure is one line to ops, sent again only once it reads otherwise, and stops no sync; it names no item, which the Vault app does. A copy that waits for a settings file is a line of the run alone, since the watch tells ops of the file.
 const copyStore = () => {
   let said = ""
   return async (ctx: Context) => {

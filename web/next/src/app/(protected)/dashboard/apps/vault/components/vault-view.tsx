@@ -4,6 +4,7 @@ import { RiFileCopyLine, RiFolderLine, RiSafeLine, RiSearchLine } from "@remixic
 import { useQuery } from "@tanstack/react-query"
 import { cn } from "cn"
 import * as React from "react"
+import { flushSync } from "react-dom"
 
 import { Backup } from "@/app/(protected)/dashboard/apps/vault/components/backup"
 import { EditItem } from "@/app/(protected)/dashboard/apps/vault/components/edit-item"
@@ -20,7 +21,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { CenterSpinner } from "@/components/ui/spinner"
@@ -87,6 +95,13 @@ function Vault() {
             <EmptyTitle>Your items could not be listed</EmptyTitle>
             <EmptyDescription className="wrap-anywhere">{none}</EmptyDescription>
           </EmptyHeader>
+          {vault.isLoadingError && (
+            <EmptyContent>
+              <Button variant="outline" onClick={() => void vault.refetch()}>
+                Retry
+              </Button>
+            </EmptyContent>
+          )}
         </Empty>
       ) : (
         <Items items={items} open={open} onOpen={setOpenId} />
@@ -103,6 +118,8 @@ function Vault() {
 }
 
 const ROW = "flex w-full items-center rounded-md text-left hover:bg-muted"
+// its own fill is the muted one a focus gives, so a focus deepens it
+const PICKED = "bg-muted focus-visible:bg-[color-mix(in_oklab,var(--foreground)_12%,var(--muted))]"
 
 function Items({
   items,
@@ -117,6 +134,7 @@ function Items({
   const [kind, setKind] = React.useState<VaultKind | "all">("all")
   const [search, setSearch] = React.useState("")
   const [editing, setEditing] = React.useState(false)
+  const openRow = React.useRef<HTMLButtonElement>(null)
   const folders = foldersIn(items)
   // a folder goes with its last item
   const folder = picked !== null && folders.includes(picked) ? picked : null
@@ -175,7 +193,7 @@ function Items({
                 className={cn(
                   ROW,
                   "h-8 gap-2 px-2 text-xs",
-                  folder === one && "bg-muted font-medium",
+                  folder === one && `${PICKED} font-medium`,
                 )}
                 onClick={() => setPicked(one)}
               >
@@ -210,6 +228,7 @@ function Items({
                     key={idOf(item)}
                     item={item}
                     open={item === open}
+                    ref={item === open ? openRow : undefined}
                     onOpen={() => onOpen(idOf(item))}
                   />
                 ))}
@@ -222,7 +241,11 @@ function Items({
               key={idOf(open)}
               item={open}
               items={items}
-              onBack={() => onOpen(null)}
+              onBack={() => {
+                const row = openRow.current
+                flushSync(() => onOpen(null))
+                row?.focus()
+              }}
               onEdit={() => setEditing(true)}
               onOpen={onOpen}
             />
@@ -244,13 +267,24 @@ function Items({
   )
 }
 
-function Row({ item, onOpen, open }: { item: VaultItem; onOpen: () => void; open: boolean }) {
+function Row({
+  item,
+  onOpen,
+  open,
+  ref,
+}: {
+  item: VaultItem
+  onOpen: () => void
+  open: boolean
+  ref?: React.Ref<HTMLButtonElement>
+}) {
   return (
     <div className="group relative">
       <button
+        ref={ref}
         type="button"
         aria-current={open || undefined}
-        className={cn(ROW, "h-12 gap-2.5 px-2", open && "bg-muted")}
+        className={cn(ROW, "h-12 gap-2.5 px-2", open && PICKED)}
         onClick={onOpen}
       >
         <Mark item={item} />
@@ -284,7 +318,7 @@ function Row({ item, onOpen, open }: { item: VaultItem; onOpen: () => void; open
             ({ label, service }) =>
               service !== null && (
                 <DropdownMenuItem
-                  key={label}
+                  key={service}
                   onClick={() =>
                     void withValue(item.account, service, (got) =>
                       copyToClipboard(got, `${label} copied`),

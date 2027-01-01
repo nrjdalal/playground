@@ -88,7 +88,7 @@ export const backedUp = (
   { copy, off }: LockedCopyView,
   now: Date,
 ): { needs: boolean; text: string } => {
-  if (!copy) return { needs: true, text: "Not backed up yet" }
+  if (!copy) return { needs: true, text: off ? "No new backup now" : "Not backed up yet" }
   if (!copy.mine) return { needs: true, text: "Another computer keeps the backup" }
   if (off) return { needs: true, text: "No new backup now" }
   if (copy.stale) return { needs: false, text: "Changed since the last backup" }

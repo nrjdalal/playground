@@ -13,11 +13,9 @@ import { KINDS, Mark } from "@/app/(protected)/dashboard/apps/vault/components/m
 import { Hint } from "@/components/hint"
 import { Button } from "@/components/ui/button"
 import { toast } from "@/components/ui/toast"
+import { useShownValue } from "@/hooks/use-shown-value"
 import { copyToClipboard } from "@/lib/clipboard"
 import { idOf, linkedTo, revealValue, type VaultItem } from "@/lib/vault"
-
-// How long a shown value stays on screen before it hides itself.
-const SHOWN_MS = 30_000
 
 // Fetches one value and hands it on; a refusal is told, and a value never is.
 export const withValue = async (
@@ -68,15 +66,18 @@ function Line({
   )
 }
 
-// A value: dots until Show, which fetches it and hides it again after SHOWN_MS, on Hide or when another item opens; Copy fetches it straight to the clipboard and never draws it. It lives in this state alone.
+// A value: dots until Show, which fetches it, and hidden again by useShownValue or Hide; Copy fetches it straight to the clipboard and never draws it.
 function Value({ account, label, service }: { account: string; label: string; service: string }) {
-  const [value, setValue] = React.useState<string | null>(null)
-  React.useEffect(() => {
-    if (value === null) return
-    const hide = setTimeout(() => setValue(null), SHOWN_MS)
-    return () => clearTimeout(hide)
-  }, [value])
+  const [value, setValue] = useShownValue(JSON.stringify([service, account]))
+  const [asking, setAsking] = React.useState(false)
   const shown = value !== null
+  // one ask at a time, so no late answer shows a value that was hidden again
+  const show = async () => {
+    if (asking) return
+    setAsking(true)
+    await withValue(account, service, setValue)
+    setAsking(false)
+  }
   return (
     <Line
       label={label}
@@ -85,9 +86,7 @@ function Value({ account, label, service }: { account: string; label: string; se
         <>
           <Tool
             name={`${shown ? "Hide" : "Show"} ${label}`}
-            onClick={() =>
-              shown ? setValue(null) : void withValue(account, service, (got) => setValue(got))
-            }
+            onClick={() => (shown ? setValue(null) : void show())}
           >
             {shown ? <RiEyeOffLine /> : <RiEyeLine />}
           </Tool>
@@ -205,7 +204,7 @@ export function OpenItem({
               <span className="text-muted-foreground">Not set</span>
             </Line>
           ) : (
-            <Value key={label} account={item.account} label={label} service={service} />
+            <Value key={service} account={item.account} label={label} service={service} />
           ),
         )}
       </div>

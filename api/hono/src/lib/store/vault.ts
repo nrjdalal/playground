@@ -6,6 +6,7 @@ import {
   type Details,
   entryOf,
   type Entry,
+  NAME_MAX,
   readDetails,
   rowOf,
   saveDetails,
@@ -69,7 +70,7 @@ const readAs = (
     folder,
     kind,
     login: account === user ? "" : account,
-    name: plain[0]!.toUpperCase() + plain.slice(1),
+    name: (plain[0]!.toUpperCase() + plain.slice(1)).slice(0, NAME_MAX).trim(),
     notes: "",
     website: "",
   }
@@ -90,19 +91,24 @@ const rowsOf = ({ store, user }: Source): VaultItem[] => {
     if (!saved.length) return []
     const given = entryOf(entries, row)
     const details = { ...readAs(row, folders, user, given), ...given }
-    const partOf = (environment: string | null) =>
-      parts.find(({ service }) => rowOf(service).environment === environment)?.service ?? null
-    const whole = partOf(null)
-    const split = parts.some(({ service }) => service !== whole)
+    const partsOf = (environment: string | null) =>
+      parts.filter(({ service }) => rowOf(service).environment === environment)
+    const whole = partsOf(null)
     return [
       {
         ...row,
         ...details,
         changedAt: new Date(Math.max(...saved)).toISOString(),
         values: [
-          ...(whole ? [{ label: VALUE[details.kind], service: whole }] : []),
-          ...(split
-            ? SPLIT.map(([label, environment]) => ({ label, service: partOf(environment) }))
+          ...whole.map(({ service }) => ({ label: VALUE[details.kind], service })),
+          ...(whole.length < parts.length
+            ? SPLIT.flatMap(([label, environment]) => {
+                const named: VaultItem["values"] = partsOf(environment).map(({ service }) => ({
+                  label,
+                  service,
+                }))
+                return named.length ? named : [{ label, service: null }]
+              })
             : []),
         ],
       },
@@ -173,8 +179,11 @@ export const saveItemDetails = (
       if (sent[field] === shown[field]) return { [field]: given[field] }
       return { [field]: sent[field] === itself[field] ? undefined : sent[field] }
     }
+    // a project picked by hand stays picked, though another item's pick makes the same folder now
+    const picked =
+      sent.folder !== shown.folder && ![COMPUTER_FOLDER, SHARED_FOLDER].includes(sent.folder)
     saveDetails(source.store, item, {
-      ...keep("folder"),
+      ...(picked ? { folder: sent.folder } : keep("folder")),
       ...keep("kind"),
       ...keep("login"),
       ...keep("name"),

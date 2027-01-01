@@ -109,7 +109,7 @@ export function EditItem({
                   {name === "folder" && (
                     <FieldDescription className="text-xs">
                       A new name makes a folder. Items with it in their stored name join by
-                      themselves.
+                      themselves, and lose it from their plain name.
                     </FieldDescription>
                   )}
                   <FieldError errors={field.state.meta.errors} />

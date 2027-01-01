@@ -37,7 +37,7 @@ export const vaultRouter = new Hono<{ Variables: Session }>()
       tags: ["Vault"],
       description:
         "Playground's own items in the secret store, by name alone, each with its folder, kind, login, website and notes; off says why there is no list",
-      ...responses(),
+      ...responses(conflictErrorResponses),
     }),
     (c) => {
       const { items, off } = done(vaultView())
