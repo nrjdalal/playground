@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { ownFolder } from "./habits"
+import { str } from "./text"
 
 export { mediaDir } from "./folders"
 // whisper.cpp's model, which the owner puts here to have voice notes read as text
@@ -36,6 +37,46 @@ export async function keep(
   const path = join(dir, `${stamp}-${crypto.randomUUID().slice(0, 8)}.${extensionOf(mime, name)}`)
   await writeFile(path, bytes, { flag: "wx", mode: 0o600 })
   return path
+}
+
+// Pure: a photo's or a PDF's type by its first bytes, or undefined for anything else, since a sender can name a file as they like.
+export const sniff = (bytes: Uint8Array): string | undefined => {
+  const head = Buffer.from(bytes.subarray(0, 12)).toString("latin1")
+  if (head.startsWith("%PDF-")) return "application/pdf"
+  if (head.startsWith("\xff\xd8\xff")) return "image/jpeg"
+  if (head.startsWith("\x89PNG\r\n\x1a\n")) return "image/png"
+  if (head.startsWith("RIFF") && head.slice(8) === "WEBP") return "image/webp"
+}
+
+// Pure: where a message's file is fetched from, WhatsApp's own servers alone: its path field on its address's host, as Baileys joins them, else its address; undefined when neither is https on a host of WhatsApp's own.
+export const mediaAddress = (
+  part: { directPath?: unknown; url?: unknown } | null | undefined,
+): string | undefined => {
+  const own = (address: string) => {
+    const url = URL.parse(address)
+    return url?.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      /(^|\.)whatsapp\.net$/.test(url.hostname)
+      ? url
+      : undefined
+  }
+  const url = own(str(part?.url) ?? "")
+  const path = str(part?.directPath)
+  return ((path && own(`https://${url?.hostname ?? "mmg.whatsapp.net"}${path}`)) || url)?.href
+}
+
+// A download's bytes, stopped at the first chunk past max, since the size a message states is its sender's word.
+export const capped = async (chunks: AsyncIterable<Uint8Array>, max: number): Promise<Buffer> => {
+  const kept: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of chunks) {
+    size += chunk.length
+    if (size > max) throw new Error(`it is over ${max} bytes`)
+    kept.push(chunk)
+  }
+  return Buffer.concat(kept)
 }
 
 export type Run = (argv: string[]) => Promise<{ code: number; out: string }>

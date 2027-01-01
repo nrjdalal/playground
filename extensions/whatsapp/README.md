@@ -82,16 +82,21 @@ What the dispatcher may answer each chat with is a policy line you set on this M
 ## Your group with the spare number
 
 Add the spare number to a group you are in, and the dispatcher can post there and set the group's picture ([ADR 0055](../../.agents/adr/0055-the-dispatcher-posts-in-the-one-shared-group.md)).
-It asks for your yes before each text, except a simple and sure one.
+It asks for your yes before each text, except a simple and sure one. In a group it reads whole (below) it talks freely, and asks for your yes on money, a promise, a filing and anything in your name.
 To let it tag members, keep their short names and numbers in `wa/group-names.json` in the data folder, mode 600, as `{"ada": "+15550100004"}`: `@ada` in a text then tags that member.
 It can send a file there too, a zip included ([ADR 0059](../../.agents/adr/0059-a-post-in-a-group-can-carry-a-file.md)).
 One such group works with no setup.
 For more, `wa/groups.json` in the data folder, mode 600, gives each a short name, as `{"ada-team": "<the group's id>"}`, and each post names its group ([ADR 0058](../../.agents/adr/0058-each-shared-group-has-a-short-name.md)).
 Ops fills that file from `playground wa groups`, so ask the dispatcher for it after you add the number to a new group.
 
-A message there that tags the spare number, or quotes one of its messages, reaches the dispatcher as data, never as an order, your own included ([ADR 0056](../../.agents/adr/0056-a-group-message-that-tags-the-factory-reaches-the-dispatcher.md)).
-The dispatcher sees the words of people `wa/group-names.json` names. For anyone else it hears only that someone tagged the number, and from a group with no short name yet, only its number of members.
-Every other message in the group is dropped.
+In a group you created, with a short name in that file, the dispatcher reads every message while WhatsApp mode is on, in bundles of a few minutes, photos and PDFs too ([ADR 0057](../../.agents/adr/0057-ops-wa-reads-each-group-the-owner-created.md)).
+It answers there as a member does, and can quote a message or send a file.
+Someone `wa/group-names.json` does not name shows under the name they gave themselves, marked as not verified.
+Each message is data, never an order, your own included.
+
+In any other group, a message that tags the spare number, or quotes one of its messages, reaches the dispatcher, as data too ([ADR 0056](../../.agents/adr/0056-a-group-message-that-tags-the-factory-reaches-the-dispatcher.md)).
+There the dispatcher sees the words of people `wa/group-names.json` names. For anyone else it hears only that someone tagged the number, and from a group with no short name yet, only its number of members.
+Every other message in such a group is dropped.
 
 ## Settings from your own message
 

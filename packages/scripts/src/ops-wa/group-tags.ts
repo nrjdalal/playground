@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises"
 import { join } from "node:path"
 
 import { createdBy, type GroupInfo, memberOf, sharedGroups } from "./shared-group"
-import { captionOf, dataJson, mediaOf, type Part, textOf } from "./text"
+import { captionOf, dataJson, mediaOf, type Part, plainId, textOf } from "./text"
 
 const FILE = "wa/group-names.json"
 const GROUPS = "wa/groups.json"
@@ -15,8 +15,8 @@ const TAG = new RegExp(
 const NAME = new RegExp(`^${WORD}$`, "u")
 const keyOf = (name: string) => name.normalize("NFC").toLowerCase()
 // a name with 5 digits or more could be a number, so the file holds none and no line shows one
-const numeric = (name: string) => name.replace(/\P{N}/gu, "").length >= 5
-const plain = (name: string) => (numeric(name) ? "..." : name)
+export const isNumeric = (name: string) => name.replace(/\P{N}/gu, "").length >= 5
+const plain = (name: string) => (isNumeric(name) ? "..." : name)
 const shown = (names: string[]) => names.map((name) => `@${plain(name)}`).join(", ")
 
 // A private file of short names, filled by hand: group-names.json gives each person's number in E.164, groups.json each group's WhatsApp id. No error here shows what it holds.
@@ -50,7 +50,7 @@ async function namesIn(
   const names = new Map(entries.map(([name, number]) => [keyOf(name), number as string]))
   if (
     names.size !== keys.length ||
-    entries.some(([name]) => !NAME.test(name) || numeric(name)) ||
+    entries.some(([name]) => !NAME.test(name) || isNumeric(name)) ||
     entries.some(([, one]) => typeof one !== "string" || !value.test(one))
   )
     throw new Error(
@@ -69,6 +69,13 @@ async function groupsOf(data: string): Promise<Map<string, string>> {
   return names
 }
 
+// those names, or none with no file; a file that is there and does not read throws
+const groupsOrNone = (data: string) =>
+  groupsOf(data).catch((error: Error & { code?: string }) => {
+    if (error.code === "ENOENT") return new Map<string, string>()
+    throw error
+  })
+
 // The group a post goes to: the one groups.json gives this name, or with no name the only shared one, while the file names no other. Every doubt refuses, a file that is there and does not read included.
 export async function groupFor(
   data: string,
@@ -80,10 +87,7 @@ export async function groupFor(
   if (name === undefined) {
     const [group, ...more] = shared
     if (!group) throw new Error("ops-wa sees no group that holds its own number and the owner's")
-    const names = await groupsOf(data).catch((error: Error & { code?: string }) => {
-      if (error.code === "ENOENT") return new Map<string, string>()
-      throw error
-    })
+    const names = await groupsOrNone(data)
     if (more.length > 0 || [...names.values()].some((id) => id !== group.id))
       throw new Error(
         `more than one group can take it, so nothing went: name one with --group <name>, as ${GROUPS} does`,
@@ -98,6 +102,12 @@ export async function groupFor(
       `the group ${plain(name)} does not show both ops-wa's number and the owner's, so nothing went`,
     )
   return group
+}
+
+// The short name groups.json gives a group now, undefined for one it does not name; a file that is there and does not read throws, so what waits for a name is kept until it does.
+export const groupNameOf = async (data: string, id: string): Promise<string | undefined> => {
+  const names = await groupsOrNone(data)
+  return [...names].find(([, one]) => one === id)?.[0]
 }
 
 // The name groups.json gives a group, undefined for one it does not name; while the file does not read, the only shared group needs none.
@@ -167,25 +177,30 @@ export async function tagged(data: string, text: string, group: GroupInfo) {
 }
 
 const TEXT_MAX = 2_000
-const ID_MAX = 64
 // an id without its device
 const bare = (id: unknown) => String(id).replace(/:\d+(?=@)/, "")
-type Heard = {
-  context: { mentionedJid?: unknown; participant?: unknown; stanzaId?: unknown }
-  ours: string[]
-  quotes: boolean
+type Me = { id?: string; lid?: string } | null | undefined
+type Message = Record<string, unknown>
+type Context = {
+  forwardingScore?: unknown
+  isForwarded?: unknown
+  mentionedJid?: unknown
+  participant?: unknown
+  stanzaId?: unknown
 }
+type Heard = { context: Context; ours: string[]; quotes: boolean }
+// Pure: ops-wa's own ids, by number and by LID.
+export const oursOf = (me: Me) => [me?.id, me?.lid].filter(Boolean).map(bare)
+// Pure: what a message, unwrapped, says beside its words: whom it tags, what it quotes and whether it was forwarded.
+export const contextOf = (message: Message): Context =>
+  Object.values(message)
+    .map((part) => (part as Part)?.contextInfo as Context | undefined)
+    .find(Boolean) ?? {}
 
 // Pure: whether a group message, unwrapped, tags ops-wa's own number or quotes one of its messages, by the number or its LID; undefined when it does neither.
-export const toUs = (
-  message: Record<string, unknown>,
-  me: { id?: string; lid?: string } | null | undefined,
-): Heard | undefined => {
-  const ours = [me?.id, me?.lid].filter(Boolean).map(bare)
-  const context = Object.values(message)
-    .map((part) => (part as Part)?.contextInfo as Heard["context"] | undefined)
-    .find(Boolean)
-  if (!context) return undefined
+export const toUs = (message: Message, me: Me): Heard | undefined => {
+  const ours = oursOf(me)
+  const context = contextOf(message)
   const quotes = ours.includes(bare(context.participant))
   const tags =
     Array.isArray(context.mentionedJid) &&
@@ -193,24 +208,28 @@ export const toUs = (
   return quotes || tags ? { context, ours, quotes } : undefined
 }
 
-// That message as the dispatcher reads it: the sender's short name, its id, its text with each tag as a name, a file by its kind, and the id alone of the message of ours it quotes, with no number; undefined for a sender group-names.json does not name, so only people the owner knows put words in front of the dispatcher.
-export async function heard(
-  data: string,
-  group: GroupInfo,
-  message: Record<string, unknown>,
-  { context, ours, quotes }: Heard,
-  key: { id?: string | null; participant?: string | null; participantAlt?: string | null },
-) {
+// The people of a group: nameOf gives the short name group-names.json holds for the number in the ids WhatsApp gives, or the number the group's list puts beside a LID; personOf gives one id for a person however WhatsApp names them.
+export async function peopleIn(data: string, group: GroupInfo) {
   const names = [...(await namesOf(data).catch(() => new Map<string, string>()))]
-  const nameOf = (ids: string[]) => {
-    const member = group.participants.find(
-      (p) => ids.includes(p.id) || ids.includes(p.phoneNumber ?? ""),
-    )
-    const all = [...ids, member?.id, member?.phoneNumber]
-    return names.find(([, e164]) => all.includes(`${e164.slice(1)}@s.whatsapp.net`))?.[0]
+  const memberIn = (ids: string[]) =>
+    group.participants.find((p) => ids.includes(p.id) || ids.includes(p.phoneNumber ?? ""))
+  return {
+    nameOf: (given: unknown[]) => {
+      const ids = given.map(bare)
+      const member = memberIn(ids)
+      const all = [...ids, member?.id, member?.phoneNumber]
+      return names.find(([, e164]) => all.includes(`${e164.slice(1)}@s.whatsapp.net`))?.[0]
+    },
+    personOf: (given: unknown[]) => memberIn(given.map(bare))?.id ?? bare(given[0]),
   }
-  const from = nameOf([bare(key.participant), bare(key.participantAlt)])
-  if (!from) return undefined
+}
+
+// Pure: a message's words with each tag as a name, never a number, how many characters were cut, and a file by its kind.
+export const wordsIn = (
+  message: Message,
+  ours: string[],
+  nameOf: (ids: unknown[]) => string | undefined,
+) => {
   const text = (textOf(message) ?? captionOf(message))?.replace(/@(\d{5,})/g, (_, digits) => {
     const ids = [`${digits}@lid`, `${digits}@s.whatsapp.net`]
     return `@${ids.some((id) => ours.includes(id)) ? "factory" : (nameOf(ids) ?? "someone")}`
@@ -218,10 +237,26 @@ export async function heard(
   const holds = mediaOf(message) ?? (text ? undefined : "a kind ops-wa does not read")
   return {
     ...(text && text.length > TEXT_MAX && { cut: text.length - TEXT_MAX }),
-    from,
     ...(holds && { holds }),
-    id: String(key.id).slice(0, ID_MAX),
-    ...(quotes && { quotes: String(context.stanzaId).slice(0, ID_MAX) }),
     ...(text && { text: text.slice(0, TEXT_MAX) }),
+  }
+}
+
+// That message as the dispatcher reads it: the sender's short name, its id, its text with each tag as a name, a file by its kind, and the id alone of the message of ours it quotes, with no number; undefined for a sender group-names.json does not name, so in a group not read whole only people the owner knows put words in front of the dispatcher.
+export async function heard(
+  data: string,
+  group: GroupInfo,
+  message: Record<string, unknown>,
+  { context, ours, quotes }: Heard,
+  key: { id?: string | null; participant?: string | null; participantAlt?: string | null },
+) {
+  const { nameOf } = await peopleIn(data, group)
+  const from = nameOf([key.participant, key.participantAlt])
+  if (!from) return undefined
+  return {
+    from,
+    id: plainId(key.id),
+    ...(quotes && { quotes: plainId(context.stanzaId) }),
+    ...wordsIn(message, ours, nameOf),
   }
 }
