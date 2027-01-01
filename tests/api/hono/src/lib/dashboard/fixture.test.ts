@@ -308,19 +308,22 @@ describe("branchOf's git read (#1367)", () => {
   })
 
   // a wedged read answers as no branch but must not sit in the cache, so one slow git at startup cannot hide the live dashboard until restart
-  test("a read that gave up is not cached: the next currentSource asks git again", async () => {
-    const marker = join(scratch("branch-cache"), "asked")
-    const bin = await gitShim(
-      `if [ -f "$MARKER" ]; then echo live/dashboard; else touch "$MARKER"; exec sleep 30; fi`,
-    )
-    const { r } = await throughShim(bin, helper, "[m.currentSource(), m.currentSource()]", {
-      MARKER: marker,
-    })
-    expect(r).toEqual([
-      { file: null, kind: "fixture", rule: "test" },
-      { kind: "live", rule: "live-branch" },
-    ])
-  })
+  test.each(["exec sleep 30", "exit 128"])(
+    "a read that failed is not cached: the next currentSource asks git again (%#)",
+    async (none) => {
+      const marker = join(scratch("branch-cache"), "asked")
+      const bin = await gitShim(
+        `if [ -f "$MARKER" ]; then echo live/dashboard; else touch "$MARKER"; ${none}; fi`,
+      )
+      const { r } = await throughShim(bin, helper, "[m.currentSource(), m.currentSource()]", {
+        MARKER: marker,
+      })
+      expect(r).toEqual([
+        { file: null, kind: "fixture", rule: "test" },
+        { kind: "live", rule: "live-branch" },
+      ])
+    },
+  )
 })
 
 describe("writeFixture", () => {
