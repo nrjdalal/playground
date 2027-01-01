@@ -1,6 +1,6 @@
 import { type GitCount, withGitCount } from "../../packages/safe-delete/src/git"
 import { check } from "./no-extensions-write"
-import { noteUnread, type Reading, withReading } from "./shell"
+import { bothWays, noteUnread, type Reading } from "./shell"
 
 declare const self: Worker
 
@@ -12,7 +12,7 @@ self.onmessage = async (
 ) => {
   const { starts, until } = event.data
   const reading: Reading = {}
-  const judge = () => withReading(reading, () => check(event.data.raw, event.data.environment))
+  const judge = () => bothWays(reading, () => check(event.data.raw, event.data.environment))
   const reason = await (starts && until !== undefined
     ? withGitCount({ note: noteUnread, starts, until }, judge)
     : judge())

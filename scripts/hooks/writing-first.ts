@@ -10,6 +10,7 @@ import { input } from "./input"
 import { writeTargets } from "./no-main-checkout"
 import { fromFactory } from "./role"
 import {
+  bothWays,
   type Command,
   type Env,
   knownVariables,
@@ -468,7 +469,7 @@ async function toolCheck(input: Input, env: Environment): Promise<string | undef
 
 if (import.meta.main) {
   const raw = await input("writing-first", "recorder")
-  const reason = (await fromFactory(raw)) ? await check(raw) : undefined
+  const reason = (await fromFactory(raw)) ? await bothWays({}, () => check(raw)) : undefined
   if (reason) {
     console.error(reason)
     process.exit(2)

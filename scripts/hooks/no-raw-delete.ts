@@ -17,6 +17,7 @@ import {
   known,
   knownVariables,
   lex,
+  lexText,
   marked,
   parse,
   type Parsed,
@@ -345,8 +346,8 @@ async function inspect(raw: string, environment: Record<string, string | undefin
   const browserOnly = new Set(
     lexed.commands.every((c) => c.words[0]?.source === "agent-browser") ? lexed.commands : [],
   )
-  const line = (text: string, at: Env) =>
-    run(lex(text, at.known), { ...at, vars: new Map(at.vars) }, visit)
+  const line = (text: string, at: Env, read = lex) =>
+    run(read(text, at.known), { ...at, vars: new Map(at.vars) }, visit)
   const visitAs =
     (reach: Reach): Visit =>
     async (cmd, parsed, at) => {
@@ -394,7 +395,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
           : args.flatMap(({ value }) => [value, value.slice(value.indexOf("=") + 1)])
       for (const text of new Set(words.map((w) => w.replace(/^!/, "")))) {
         if (!/\s/.test(text)) continue
-        const found = await line(text, at)
+        const found = await line(text, at, name === "git" ? lex : lexText)
         if (found)
           return name === "agent-browser" && args.some((w) => w.value === "eval")
             ? found.replace("it may be rm", () => EVAL_REASON).replace(UNREAD, () => INSTEAD)

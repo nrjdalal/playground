@@ -106,7 +106,7 @@ const input = (command: string, extra: Record<string, unknown> = {}) =>
   })
 
 const UNREAD =
-  "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls, or name fewer folders."
+  "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls, or name fewer folders. If a part is refused too, put a space between two open parens, and a heredoc's end word and the paren after it each on a line of its own."
 
 const fake = (name: string, factory: boolean, run: Guard["run"]): Guard => ({ factory, name, run })
 
@@ -149,7 +149,7 @@ describe("guards.ts runs every Bash guard", () => {
   })
 
   test.each(MAIN_GUARDS)("%s runs the entry its own main block calls", async (name) => {
-    const entry = (await mainBlock(name)).match(/await (check|guarded|refusal)\(/)?.[1]
+    const entry = (await mainBlock(name)).match(/(?:await|=>) (check|guarded|refusal)\(/)?.[1]
     const source = await Bun.file(join(HOOKS, "guards.ts")).text()
     const imported = source.match(
       new RegExp(`import \\{ (\\w+) as \\w+ \\} from "\\./${name}"`),

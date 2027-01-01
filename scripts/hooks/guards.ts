@@ -46,7 +46,7 @@ import { check as sleepPoll } from "./no-sleep-poll"
 import { check as stash } from "./no-stash"
 import { check as unslottedRun } from "./no-unslotted-run"
 import { fromFactory, sessionOf } from "./role"
-import { noteUnread, type Reading, withReading } from "./shell"
+import { bothWays, noteUnread, type Reading } from "./shell"
 import { hint } from "./zsh-ref-hint"
 
 type Environment = Record<string, string | undefined>
@@ -105,7 +105,7 @@ const late = (names: string[]) =>
   `guards hook: ${names.join(", ")} did not answer by its deadline, about ${DEADLINE / 1000} s, inside the runner's 15 s timeout, so the call is refused; split it into smaller calls, or report it to your lead.`
 
 export const UNREAD =
-  "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls, or name fewer folders."
+  "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls, or name fewer folders. If a part is refused too, put a space between two open parens, and a heredoc's end word and the paren after it each on a line of its own."
 
 // Past this size the log starts again, as once.py empties a job's stderr
 export const UNREAD_LOG_MAX = 1 << 20
@@ -161,7 +161,8 @@ export async function check(
   let factory: Promise<boolean> | undefined
   const verdicts: (string | undefined)[] = []
   const answered = new Set<number>()
-  const readings: Reading[] = guards.map(() => ({}))
+  const steps = { taken: 0 }
+  const readings: Reading[] = guards.map(() => ({ steps }))
   // every guard's starts of git share one count and end by the call's own deadline
   const count = {
     note: noteUnread,
@@ -174,7 +175,7 @@ export async function check(
       guards.map(async ({ factory: gated, name, run }, i) => {
         try {
           if (!gated || (await (factory ??= fromFactory(raw, environment))))
-            verdicts[i] = await withReading(readings[i]!, () => run(raw, environment))
+            verdicts[i] = await bothWays(readings[i]!, () => run(raw, environment))
         } catch (error) {
           verdicts[i] = threw(name, error)
         }

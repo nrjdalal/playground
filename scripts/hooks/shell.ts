@@ -72,20 +72,30 @@ export type Command = {
   words: Word[]
 }
 type Lexer = {
+  // The end of a line on which bash gives up an array's list, after which it reads the next line as commands whatever a quote or a heredoc on this one left open
+  anew?: number
   // Each `${…}` the shell expands, as typed, wherever it sits
   braces: string[]
   commands: Command[]
+  // What a look ahead found, by its kind and the length of src first: where the value at a place ends, 0 for none, and where the last line that is a heredoc's end word starts, -1 for none
+  ends: Map<string, number>
+  // Set on a reading by the flat rules, which take a value's end from its own two signs (bothWays)
+  flat?: boolean
   i: number
   known: Record<string, string>
+  // Set where a value may stay open to the end of src: an unquoted heredoc's body, and a text cut at an end already read
+  loose?: boolean
   scope: number
   scopes: number[]
   // Whether an `||` opened the run the walk is in
   orRun?: boolean
   src: string
+  // Set in the line's own words, outside every value: a quote left open there ends the line for the shell too, so it is noted and the line read as far as it goes
+  tail?: boolean
   // The run of commands the walk is in, carried into every group and substitution it enters, so one reached through a chain keeps that chain's token
   token: number
 }
-type Lexed = { braces?: string[]; commands: Command[]; scopes: number[] }
+type Lexed = { braces?: string[]; commands: Command[]; flat?: boolean; scopes: number[] }
 type Pending = { delim: string; quoted: boolean; redirect: Redirect; strip: boolean }
 // `old` is set by a hook that follows zsh's ~-, `old.dir` the folder the shell last left (unset when the hook cannot tell), which an assignment to OLDPWD leaves as it is, so a cd's or pushd's ~- or ~+, and a word opening with either, reads a folder there; a hook that leaves it unset reads both as typed.
 export type Env = {
@@ -151,7 +161,10 @@ const MAX_SCRIPT = 131_072
 const LARGE = "a text too large to read"
 // thrown to end a reading, and kept whole in the unread log, since none holds anything of a call
 const DEEP = "scripts nested too deep"
+const OPEN = "a value with no end"
+const APART = "a value the shells end apart"
 const PAST = "past the hook's time"
+const LONG = "more steps than the reader takes for a call"
 const SCRIPT_LARGE = "a script too large to read"
 const SLOTS = "too many run-slot runs in one call, or inside one another"
 
@@ -169,21 +182,45 @@ export function pastDeadline(): void {
   if (deadline !== undefined && performance.now() > deadline) throw new RangeError(PAST)
 }
 
-// What the reader notes of one guard's reading of a call: the run-slot runs it has followed, and that a reading in it ended early, for which guards.ts gives the call one answer.
-export type Reading = { slots?: number; unread?: string }
+// What the reader notes of one guard's reading of a call: how many walks by the flat rules it is in, whether a text in it reads otherwise by them, the run-slot runs it has followed, the steps taken, which the guards of one call count together, and that a reading in it ended early, for which guards.ts gives the call one answer.
+export type Reading = {
+  flat?: number
+  otherwise?: boolean
+  slots?: number
+  steps?: { alike?: Map<string, boolean>; taken: number }
+  unread?: string
+}
 const readingOf = new AsyncLocalStorage<Reading>()
 
 // Runs body with every reading inside it noting on `reading` an error that ends it.
 export const withReading = <T>(reading: Reading, body: () => T): T => readingOf.run(reading, body)
 
+// Judges a call by the reader's rules, and again by the flat ones where a text in it reads otherwise by them, so a refusal under either stands
+export async function bothWays(
+  reading: Reading,
+  judge: () => Promise<string | undefined>,
+): Promise<string | undefined> {
+  const reason = await withReading(reading, judge)
+  if (reason || reading.unread || !reading.otherwise) return reason
+  const flat: Reading = { flat: 1, steps: reading.steps }
+  try {
+    return await withReading(flat, judge)
+  } finally {
+    reading.unread = flat.unread
+  }
+}
+
 // The words the reader and its helpers throw themselves, the engine's for a full stack and Bun's for a missing git, none of which holds anything of a call; no other program's name, since a call can choose it
 const OWN_WORDS = [
   SCRIPT_LARGE,
   LARGE,
+  LONG,
   "Maximum call stack size exceeded.",
   PAST,
   DEEP,
+  OPEN,
   SLOTS,
+  APART,
   'Executable not found in $PATH: "git"',
 ]
 
@@ -226,8 +263,25 @@ export const stepsTaken = (): number => steps
 
 // The one choke point every lex, expansion and walk step passes through; it counts each step and reads the clock once every 1024 under a deadline, so a tight loop pays for a counter alone.
 export function tick(): void {
-  if (++steps % 1024 === 0) pastDeadline()
+  if (++steps % 1024 !== 0) return
+  pastDeadline()
+  spend(1024)
 }
+
+// Counts the steps of a look no tick counts, such as a pattern over a long text
+function spend(taken: number): void {
+  const reading = readingOf.getStore()
+  if (!reading) return
+  const all = (reading.steps ??= { taken: 0 })
+  all.taken += taken
+  if (all.taken <= MAX_STEPS) return
+  const long = new RangeError(LONG)
+  noteUnread(causeOf(long))
+  throw long
+}
+
+// The most steps the reader takes over a whole call, every text in it included, so no shape of a text holds a guard past its time
+export const MAX_STEPS = 2_000_000
 
 // A script a shell, eval or source reads, held under a deadline to the size of a command the hook reads.
 function lexScript(value: string, env: Env): Lexed {
@@ -1318,33 +1372,83 @@ function decode(raw: string, ansi = false): string {
   )
 }
 
-export function lex(src: string, known: Record<string, string> = {}): Lexed {
+// Reads a text that may be no shell at all, such as a program in another language or plain words, by the flat rules
+export const lexText = (src: string, known: Record<string, string> = {}): Lexed =>
+  lex(src, known, true)
+
+export function lex(
+  src: string,
+  known: Record<string, string> = {},
+  flat = !!readingOf.getStore()?.flat,
+): Lexed {
   try {
-    return lexAll(src, known)
+    const lexed = lexAll(src, known, flat)
+    const reading = readingOf.getStore()
+    if (reading && !flat) reading.otherwise ||= !alike(reading, lexed, src, known)
+    return lexed
   } catch (error) {
     noteUnread(causeOf(error))
     throw error
   }
 }
 
-function lexAll(src: string, known: Record<string, string>): Lexed {
-  const lx: Lexer = {
-    braces: [],
-    commands: [],
-    i: 0,
-    known,
-    scope: 0,
-    scopes: [-1],
-    src,
-    token: freshToken(),
-  }
+const lexer = (src: string, known: Record<string, string> = {}): Lexer => ({
+  braces: [],
+  commands: [],
+  ends: new Map(),
+  i: 0,
+  known,
+  scope: 0,
+  scopes: [-1],
+  src,
+  token: freshToken(),
+})
+
+// A reading of lx's text that adds nothing to the line's commands
+const aside = (lx: Lexer): Lexer => ({ ...lx, braces: [], commands: [], scopes: [-1] })
+
+function lexAll(src: string, known: Record<string, string>, flat: boolean): Lexed {
+  const lx: Lexer = { ...lexer(src, known), flat, tail: true }
   list(lx, 0, false)
   calledAgain(lx.commands, src)
   if (lx.commands.some((c) => c.words.some((w) => /^chpwd/.test(w.value))))
     for (const c of lx.commands) c.cdRedefined = true
   braced(lx.commands)
   for (const c of casePatterns(lx.commands, true)) c.casePattern = true
-  return { braces: lx.braces, commands: lx.commands, scopes: lx.scopes }
+  return { braces: lx.braces, commands: lx.commands, flat, scopes: lx.scopes }
+}
+
+// Whether the flat rules read a text as `lexed` does, looked at once in a call
+function alike(
+  { steps = { taken: 0 } }: Reading,
+  lexed: Lexed,
+  src: string,
+  known: Record<string, string>,
+): boolean {
+  const held = (steps.alike ??= new Map())
+  const key = JSON.stringify([src, known])
+  if (!held.has(key)) held.set(key, print(lexed) === print(lexAll(src, known, true)))
+  return held.get(key)!
+}
+
+// All a reading holds as one text, a command another one names given by its place in the list
+function print(lexed: Lexed): string {
+  const { commands } = lexed
+  const places = new Map<unknown, number>(commands.map((c, k) => [c, k]))
+  const chains = new Map<unknown, number>()
+  const held = { ...lexed, flat: undefined }
+  return JSON.stringify(held, function (this: unknown, key, value) {
+    if (key === "chain") {
+      if (!chains.has(value)) chains.set(value, chains.size)
+      return chains.get(value)
+    }
+    // a subshell's commands follow from its first and their count, and a brace group's from the words
+    if (key === "inner" && value) {
+      const members: Command[] = (this as Command).group ? value() : []
+      return [places.get(members[0]), members.length]
+    }
+    return this === commands ? value : (places.get(value) ?? value)
+  })
 }
 
 // The heads after which zsh takes a brace group as the body, in the head's own words
@@ -1374,6 +1478,7 @@ function braced(commands: Command[]): void {
 
 // A function's body runs each time the line calls it, so its commands are marked repeated unless the line names the function just twice, by its definition and by one call that runs at most once: a call in a loop, in another body, or one the line names anywhere else (an eval's text, a recursive call) may run it again; a name the reader cannot read as a plain word, a call through a word it cannot read, and any eval or source may call it again too
 function calledAgain(commands: Command[], src: string): void {
+  let called: (Word | undefined)[] | undefined
   for (const [k, open] of commands.entries()) {
     const [first, second] = open.words
     if (!open.held || !first || first.quoted) continue
@@ -1386,6 +1491,8 @@ function calledAgain(commands: Command[], src: string): void {
           ? before[0]
           : undefined
     if (!word) continue
+    spend((commands.length + src.length) >> 4)
+    called ??= commands.map(callee)
     let end = k
     for (let balance = 0; end < commands.length; end++) {
       const reserved = markers(commands[end].words)
@@ -1401,7 +1508,7 @@ function calledAgain(commands: Command[], src: string): void {
       for (const c of body) c.repeated = true
       continue
     }
-    const outside = commands.filter((_, at) => at < k - 1 || at > end).map(callee)
+    const outside = called.filter((_, at) => at < k - 1 || at > end)
     const calls = outside.filter((w) => w?.value === name)
     const others = outside.some(
       (w) =>
@@ -1416,7 +1523,7 @@ function calledAgain(commands: Command[], src: string): void {
       .filter((r) => r.target?.value === name).length
     const mentions =
       (src.match(new RegExp(`(?<![\\w.:-])${escaped}(?![\\w.:-])`, "g"))?.length ?? 0) - files
-    const call = commands.find((c, at) => (at < k - 1 || at > end) && callee(c)?.value === name)
+    const call = commands.find((_, at) => (at < k - 1 || at > end) && called![at]?.value === name)
     const once = mentions === 2 && calls.length === 1 && !others && !call?.repeated && !call?.kept
     if (!once) for (const c of body) c.repeated = true
   }
@@ -1437,23 +1544,36 @@ function callee(cmd: Command): Word | undefined {
 }
 
 // A subshell or a substitution is a scope of its own, so a cd inside it stays inside it.
-function nest(lx: Lexer, inherit?: Command): void {
-  list(lx, lx.scopes.push(lx.scope) - 1, true, inherit)
+function nest(lx: Lexer, inherit?: Command, shared?: Pending[]): void {
+  list(lx, lx.scopes.push(lx.scope) - 1, true, inherit, shared)
 }
 
-function list(lx: Lexer, scope: number, nested: boolean, inherit?: Command): void {
+function list(
+  lx: Lexer,
+  scope: number,
+  nested: boolean,
+  inherit?: Command,
+  shared?: Pending[],
+): void {
   const outer = lx.scope
   lx.scope = scope
   try {
-    walk(lx, scope, nested, inherit)
+    walk(lx, scope, nested, inherit, shared)
   } finally {
     lx.scope = outer
   }
 }
 
-function walk(lx: Lexer, scope: number, nested: boolean, inherit?: Command): void {
+// `shared` holds the heredocs whose bodies wait for the next newline, which a subshell shares with the list around it
+function walk(
+  lx: Lexer,
+  scope: number,
+  nested: boolean,
+  inherit?: Command,
+  shared?: Pending[],
+): void {
   const { src } = lx
-  const pending: Pending[] = []
+  const pending = shared ?? []
   // the pipe into each brace group the walk is inside, beside opens, so every command of the body reads it (braceFed)
   const fedOpens: (Command | undefined)[] = []
   const fresh = (): Command => {
@@ -1477,6 +1597,35 @@ function walk(lx: Lexer, scope: number, nested: boolean, inherit?: Command): voi
   let after = ""
   // each body the walk is inside, true for one the shell may keep for a later call
   const bodies: boolean[] = []
+  // each case statement the walk is inside, by what it reads next: the word it matches, its `in`, a pattern, whose paren closes no list, or a body
+  const cases: ("body" | "in" | "pattern" | "word")[] = []
+  // whether the walk is inside `[[ … ]]`, whose parens group words
+  let testing = false
+  const said = () => {
+    if (lx.flat) return
+    const at = cmd.words.length - 1
+    const { quoted, value } = cmd.words[at]
+    const state = cases.at(-1)
+    const leads = () => {
+      const plain = plainAt(cmd.words)
+      return plain < 0 || plain >= at
+    }
+    if (state === "word") cases[cases.length - 1] = "in"
+    else if (state === "in") {
+      if (!quoted && value === "{" && nested) differs(lx)
+      if (!quoted && value === "in") cases[cases.length - 1] = "pattern"
+      else cases.pop()
+    } else if (quoted) return
+    else if (value === "esac" && state && leads()) cases.pop()
+    else if (state === "pattern") return
+    else if (
+      value === "case" &&
+      (leads() || (at === 2 && !cmd.words[0].quoted && cmd.words[0].value === "repeat"))
+    )
+      cases.push("word")
+    else if (value === "[[" && leads()) testing = true
+    else if (value === "]]") testing = false
+  }
   // each loop whose `do` the walk has not reached, true for a while's or an until's, whose condition the shell runs once for each pass and once more
   const heads: boolean[] = []
   // A pipeline's commands and a backgrounded one run in subshells: a cd there leaves the shell where it was.
@@ -1594,6 +1743,11 @@ function walk(lx: Lexer, scope: number, nested: boolean, inherit?: Command): voi
     tick()
     const c = src[lx.i]
     const redirect = REDIRECT.exec(src.slice(lx.i, lx.i + 8))
+    parted(lx)
+    if (lx.anew !== undefined && lx.i >= lx.anew) {
+      if (lx.i > lx.anew || pending.length > 0) differs(lx)
+      lx.anew = undefined
+    }
     if (c === " " || c === "\t") lx.i++
     else if (c === "\\" && src[lx.i + 1] === "\n") lx.i += 2
     else if (c === "\n") {
@@ -1605,36 +1759,92 @@ function walk(lx: Lexer, scope: number, nested: boolean, inherit?: Command): voi
     } else if (c === ")") {
       lx.i++
       end(")")
-      if (nested) return
+      if (cases.at(-1) === "pattern") cases[cases.length - 1] = "body"
+      else if (nested) return
     } else if (c === "(") {
-      const twin = globOpens(cmd, src, lx.i) ? globTwin(lx, cmd) : undefined
-      lx.i++
+      const twin = globOpens(cmd, lx) ? globTwin(lx, cmd) : undefined
+      const pattern = cases.at(-1) === "pattern"
+      const next = src[lx.i + 1]
+      const math = !lx.flat && !testing && !pattern && next === "("
+      const sum = math ? mathEnd(lx) : 0
+      const grouped = !lx.flat && next !== ")" && (testing || pattern || (!sum && argues(cmd)))
+      const stop = grouped ? groupEnd(lx) : sum
+      const sure = !grouped || testing
+      const at = lx.i++
       const piped = cmd.words.length === 0 && cmd.redirects.length === 0 ? cmd.stdin : undefined
       end(";")
       const from = lx.commands.length
       const scope = lx.scopes.length
-      nest(lx, piped)
+      if (stop > 0 && sure) {
+        const cut: Lexer = { ...lx, loose: true, src: src.slice(0, stop) }
+        nest(cut, piped)
+        // the substitutions past where the text's own words end it are read by the value's rules
+        lx.i = at
+        if (cut.i !== stop || src[stop - 1] !== ")") value(lx, "group")
+        lx.i = stop
+        lx.orRun = cut.orRun
+        lx.token = cut.token
+      } else {
+        const waiting = grouped ? [] : pending
+        nest(lx, piped, lx.flat ? undefined : waiting)
+        // no shell reads a heredoc's body past a glob group it opens in
+        if (grouped && waiting.length > 0) differs(lx)
+      }
+      // a `#` right behind a group goes on with its word, and bash ends one in `[[ … ]]` where its parens pair
+      if (
+        (stop > 0 && (lx.i !== stop || src[stop] === "#")) ||
+        (grouped && testing && paired(src, at, true) !== stop)
+      )
+        differs(lx)
+      // bash first tries `((` as arithmetic, where a comment is text
+      if (
+        math &&
+        sum === 0 &&
+        src
+          .slice(at, lx.i)
+          .split("\n")
+          .some((line) => /['"\\`()$]/.test(line.slice(noteAt(line))))
+      )
+        differs(lx)
+      if (pattern) {
+        const [blank, after] = /^((?:[ \t]|\\\n)*)([\s\S]?)/
+          .exec(src.slice(lx.i, lx.i + 64))!
+          .slice(1)
+        if (after !== ")") {
+          if (nested && blank === "" && after !== "\n" && after !== "") differs(lx)
+          cases[cases.length - 1] = "body"
+        }
+      }
       cmd.group = true
       const members = topLevel(lx.commands.slice(from), scope)
       cmd.inner = () => members
       if (twin) twins.set(cmd, twin)
     } else if ((c === "<" || c === ">" || c === "=") && src[lx.i + 1] === "(") {
       const from = lx.i
-      cmd.words.push(procSub(lx))
+      cmd.words.push(glued(lx, procSub(lx)))
+      said()
       past(from)?.words.push(cmd.words[cmd.words.length - 1])
     } else if (redirect) {
       const from = lx.i
       lx.i += redirect[0].length
-      while (src[lx.i] === " " || src[lx.i] === "\t") lx.i++
+      while (/[ \t]/.test(src[lx.i] ?? "") || (!lx.flat && src.startsWith("\\\n", lx.i)))
+        lx.i += src[lx.i] === "\\" ? 2 : 1
       const [, fd] = redirect
       // zsh's >!, >>! and >&! override noclobber as >| does
       const op = redirect[2].replace(/!$/, "|").replace(/^(>[>&])\|$/, "$1")
       const target =
-        src.startsWith("<(", lx.i) || src.startsWith("=(", lx.i) ? procSub(lx) : word(lx)
+        src.startsWith("<(", lx.i) || src.startsWith("=(", lx.i) ? glued(lx, procSub(lx)) : word(lx)
       const entry: Redirect = { fd, op, target }
       if (op === "<<" || op === "<<-") {
+        // no shell ends a heredoc at no word, zsh reads `<<(…)` as a process substitution, and bash alone takes the `$` off `$"…"`
+        const bare = target.source?.replace(
+          /\\[\s\S]|(?<!\$)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*")/g,
+          "",
+        )
+        if (/^(?:$|#)/.test(target.source ?? "x") || /\$"|(?:^|[^$])\(/.test(bare ?? ""))
+          differs(lx)
         pending.push({
-          delim: target.value,
+          delim: lx.flat || target.source === undefined ? target.value : endWord(target.source),
           quoted: target.quoted,
           redirect: entry,
           strip: op === "<<-",
@@ -1645,17 +1855,77 @@ function walk(lx: Lexer, scope: number, nested: boolean, inherit?: Command): voi
     } else if (c === ";" || c === "&" || c === "|") {
       const two = src.slice(lx.i, lx.i + 2)
       const op = ["&&", ";;", "|&", "||"].includes(two) ? two : c
+      if (cases.at(-1) === "body" && [";;", ";&", ";|"].includes(two))
+        cases[cases.length - 1] = "pattern"
       lx.i += op.length
       end(op)
     } else {
+      const { words } = cmd
+      const before = words.at(-1)
+      const name = !lx.flat && APPENDS.exec(before?.source ?? "")?.[1]
+      if (name && !programOf(words)) append(before!, name)
       const from = lx.i
-      cmd.words.push(word(lx))
+      words.push(subscripted(lx, words) ?? word(lx, false, words))
+      said()
       if (lx.i === from) lx.i++
       else past(from)?.words.push(cmd.words[cmd.words.length - 1])
     }
   }
-  heredocs(lx, pending, nested)
+  if (!shared) heredocs(lx, pending, nested)
   end(";")
+  if (nested) unclosed(lx)
+}
+
+// Where a line's first comment may start, its end where it holds none
+function noteAt(line: string): number {
+  const found = /(?:^|[\s;&|(])#/.exec(line)
+  return found ? found.index + found[0].length : line.length
+}
+
+const LOOPS = new Set(["for", "foreach", "select"])
+// Whether a paren stands after a command's program, where bash takes none and zsh reads a glob group; a loop's head lists its words in one
+function argues({ words }: Command): boolean {
+  const [head] = words
+  if (head && !head.quoted && LOOPS.has(head.value)) return false
+  return programOf(words) !== undefined
+}
+
+// The rest of a word that opens with a process substitution, where a `#` opens no comment
+function glued(lx: Lexer, out: Word): Word {
+  if (!lx.flat && lx.src[lx.i] === "#") merge(out, word(lx))
+  return out
+}
+
+// The characters of one operator a line joiner stands between, which the shells do not join alike
+const PARTED =
+  /(?:[<>=(](?:\\\n)+\(|<(?:\\\n)+[<>&]|<<(?:\\\n)+[-<]|>(?:\\\n)+[>&|!]|;(?:\\\n)+[;&|]|&(?:\\\n)+[>&]|\|(?:\\\n)+[|&])/y
+const PARTED_DOLLAR = /\$(?:\\\n)+[\w({['"]/y
+function parted(lx: Lexer, form = PARTED): void {
+  const { src, i } = lx
+  const at = src[i + 1] === "<" ? i + 2 : i + 1
+  if (src[at] !== "\\" || src[at + 1] !== "\n") return
+  form.lastIndex = i
+  if (form.test(src)) differs(lx)
+}
+
+// A word that opens a command with a subscript holding a `#` or a `<<` (`a[1 << 2]=x`), which bash reads whole up to its bracket, then the rest of the word
+const SUBSCRIPT = /[A-Za-z_](?:\w|\\\n)*\[/y
+function subscripted(lx: Lexer, lead: Word[]): Word | undefined {
+  const { src, i: from } = lx
+  SUBSCRIPT.lastIndex = from
+  if (lx.flat || !SUBSCRIPT.test(src) || programOf(lead)) return
+  const at = SUBSCRIPT.lastIndex - 1
+  const tried = attempt(lx, "old", at)
+  if (!tried) return
+  if (!tried.odd && !/(?:^|[\s;&|<>()])#|<</.test(src.slice(at + 1, tried.end - 1))) return
+  // zsh reads the words in it, so one that holds a command's end is read apart
+  if (tried.odd || /[\n;&|()]/.test(src.slice(at, tried.end))) differs(lx)
+  lx.i = at
+  value(lx, "old")
+  const out: Word = { quoted: false, value: src.slice(from, lx.i) }
+  merge(out, word(lx))
+  out.source = src.slice(from, lx.i)
+  return out
 }
 
 // The commands of one scope whose output leaves it, so not piped into another.
@@ -1669,7 +1939,7 @@ function procSub(lx: Lexer): Word {
   lx.i += 2
   const from = lx.commands.length
   const scope = lx.scopes.length
-  nest(lx)
+  whole(lx)
   return {
     procs: topLevel(lx.commands.slice(from), scope),
     quoted: false,
@@ -1677,23 +1947,51 @@ function procSub(lx: Lexer): Word {
   }
 }
 
+// A heredoc's end word as the shell compares it: its quotes removed and nothing expanded
+function endWord(source: string): string {
+  return source.replace(
+    /\$'((?:[^'\\]|\\[\s\S])*)'|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"|\\([\s\S])/g,
+    (_, ansi?: string, single?: string, double?: string, escaped?: string) =>
+      ansi !== undefined
+        ? decode(ansi, true)
+        : (single ??
+          double?.replace(/\\(?:\n|([$`"\\]))/g, "$1") ??
+          (escaped === "\n" ? "" : (escaped ?? ""))),
+  )
+}
+
 function heredocs(lx: Lexer, pending: Pending[], nested: boolean): void {
   for (const doc of pending.splice(0)) {
     const lines: string[] = []
+    // the lines before this one that a line joiner makes one with it, in a body the shell expands
+    let joined = ""
+    let joins = false
     while (lx.i < lx.src.length) {
       tick()
       const start = lx.i
       const newline = lx.src.indexOf("\n", start)
       const stop = newline === -1 ? lx.src.length : newline
       const raw = lx.src.slice(start, stop)
-      const line = doc.strip ? raw.replace(/^\t+/, "") : raw
+      const line: string = doc.strip && !joins ? raw.replace(/^\t+/, "") : raw
+      // bash strips a joined line's tabs where nothing stands before it, and zsh does not
+      if (
+        doc.strip &&
+        joins &&
+        joined === "" &&
+        raw.replace(/^\t+/, "") === doc.delim &&
+        line !== doc.delim
+      )
+        differs(lx)
       lx.i = stop + 1
-      if (line === doc.delim) break
-      // bash 3.2 ends a heredoc inside $( ) at `EOF)`, leaving the `)` to close the substitution.
-      if (nested && line.startsWith(`${doc.delim})`)) {
+      joins = !lx.flat && !doc.quoted && /(?:^|[^\\])(?:\\\\)*\\$/.test(line)
+      if (!joins && joined + line === doc.delim) break
+      // bash ends a heredoc inside $( ) at `EOF)`, leaving the `)` to close the substitution, and zsh at a later line that is the end word alone
+      if (nested && !joined && line.startsWith(`${doc.delim})`)) {
+        if (lastEnd(lx, doc) >= lx.i) differs(lx)
         lx.i = start + raw.length - line.length + doc.delim.length
         break
       }
+      joined = joins ? joined + line.slice(0, -1) : ""
       lines.push(line)
     }
     const body = lines.map((line) => `${line}\n`).join("")
@@ -1702,16 +2000,37 @@ function heredocs(lx: Lexer, pending: Pending[], nested: boolean): void {
   }
 }
 
-// Lexes the commands the shell runs in text whose quotes are plain characters (an unquoted heredoc's body, a `${…}` or `$((…))` inside double quotes or such a body): each `$(…)` and backquoted command, through the word lexer's own dollar() and backtick(), so they join the line's commands as a word's substitution does; a backslash keeps the character after it (a `\`, `$`, backquote or line break) as text.
+// Where the last line of the text that is the heredoc's end word starts, -1 for none
+function lastEnd({ ends, src }: Lexer, { delim, strip }: Pending): number {
+  const key = `line ${strip} ${src.length} ${delim}`
+  let last = ends.get(key)
+  if (last === undefined) {
+    spend(src.length >> 4)
+    last = -1
+    let at = 0
+    for (const line of src.split("\n")) {
+      if ((strip ? line.replace(/^\t+/, "") : line) === delim) last = at
+      at += line.length + 1
+    }
+    ends.set(key, last)
+  }
+  return last
+}
+
+// Lexes the commands the shell runs in an unquoted heredoc's body, whose quotes are plain characters: each `$(…)` and backquoted command, through the word lexer's own dollar() and backtick(), so they join the line's commands as a word's substitution does; a backslash keeps the character after it (a `\`, `$`, backquote or line break) as text.
 function textCommands(lx: Lexer, text: string): void {
-  const sub = { ...lx, i: 0, src: text }
-  while (sub.i < text.length) {
+  const sub: Lexer = { ...lx, ends: new Map(), i: 0, loose: true, src: text }
+  const sign = /[\\$`]/g
+  spend(text.length >> 4)
+  for (;;) {
     tick()
-    const c = text[sub.i]
-    if (c === "\\") sub.i += 2
-    else if (c === "$") dollar(sub, true)
-    else if (c === "`") backtick(sub)
-    else sub.i++
+    sign.lastIndex = sub.i
+    const found = sign.exec(text)
+    if (!found) return
+    sub.i = found.index
+    if (found[0] === "\\") sub.i += 2
+    else if (found[0] === "$") dollar(sub, true)
+    else backtick(sub)
   }
 }
 
@@ -1724,7 +2043,8 @@ function expandHeredoc(body: string): Text {
 }
 
 // Whether a paren opens a zsh glob word where a wrapper's program word goes (`command (r|x)m`), as zsh reads one after a program word; README's shared reader section lists where it reads as a subshell alone
-function globOpens(cmd: Command, src: string, at: number): boolean {
+function globOpens(cmd: Command, lx: Lexer): boolean {
+  const { src, i: at } = lx
   const program = cmd.words.findIndex((w) => w.quoted || !MARKERS.has(w.value))
   if (program < 0) return false
   const lead = cmd.words.slice(program)
@@ -1737,11 +2057,10 @@ function globOpens(cmd: Command, src: string, at: number): boolean {
     words = words.filter((w) => w !== dropped)
     ;({ first } = parse({ ...cmd, words }))
   }
-  const close = balanced(src, at, "(", ")", false, true)
+  if (first !== next || src[at + 1] === ")") return false
+  const close = lx.flat ? balanced(src, at, "(", ")", false, true) : groupEnd(lx) || src.length
   const group = src.slice(at, close)
   return (
-    first === next &&
-    src[at + 1] !== ")" &&
     !group.includes("/") &&
     plainAlternative(group, close < src.length && !/[\s;&|<>)]/.test(src[close])) &&
     !subshellPrefix(lead) &&
@@ -1806,7 +2125,8 @@ function globTwin(lx: Lexer, of: Command): Twin {
   }
 }
 
-function word(lx: Lexer, opening = false): Word {
+// `lead` is the command's words before this one, which tell an array's assignment from an argument that only looks like one
+function word(lx: Lexer, opening = false, lead: Word[] = []): Word {
   const { src } = lx
   const start = lx.i
   const out: Word = { quoted: false, value: "" }
@@ -1828,22 +2148,39 @@ function word(lx: Lexer, opening = false): Word {
       bare = bare.slice(0, -1)
       lx.i--
       merge(out, procSub(lx))
-    } else if (c === "(") {
+    } else if (c === "(" && lx.flat) {
       const end = balanced(src, lx.i, "(", ")", false, opening)
       out.value += src.slice(lx.i, end)
       bare += src.slice(lx.i, end)
       inner(lx, src.slice(lx.i + 1, end - 1))
       lx.i = end
+    } else if (c === "(") {
+      const from = lx.i
+      const array = /[=\n]/.test(src[from - 1]) && listed(src, start, from)
+      const spaced = !opening && /\s/.test(next) && !programOf(lead)
+      const commented = value(lx, array || spaced ? "array" : "group")
+      if (commented && !(array && assigns(lead))) differs(lx)
+      if (array && !lx.tail && escapes(src.slice(from, lx.i))) differs(lx)
+      out.value += src.slice(from, lx.i)
+      bare += src.slice(from, lx.i)
+      // zsh ends the word at an array's paren, so what follows is the next word, and a `#` there opens a comment, where bash reads on
+      if (array && assigns(lead)) {
+        while (src.startsWith("\\\n", lx.i)) lx.i += 2
+        if (src[lx.i] !== "#") {
+          if (lx.i < src.length && !BREAK.has(src[lx.i])) differs(lx)
+          break
+        }
+        if (busy(lx, lx.i)) differs(lx)
+      }
     } else if (c === "\\") {
       out.quoted = true
       if (next !== "\n") out.value += next
       lx.i += 2
     } else if (c === "'") {
       out.quoted = true
-      const close = src.indexOf("'", lx.i + 1)
-      const stop = close === -1 ? src.length : close
-      out.value += src.slice(lx.i + 1, stop)
-      lx.i = stop + 1
+      const from = lx.i + 1
+      single(lx)
+      out.value += src.slice(from, lx.i - 1)
     } else if (c === '"') {
       out.quoted = true
       lx.i++
@@ -1878,6 +2215,76 @@ function word(lx: Lexer, opening = false): Word {
   return out
 }
 
+// Whether an array's text holds a quote or an operator behind a backslash, which bash drops where it reads a substitution's array again
+const escapes = (text: string): boolean =>
+  [
+    ...text.matchAll(
+      /\\(['"`();&|<>]|\$(?!\w))|\\[\s\S]|(?<=[\s(])#[^\n]*|\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|"(?:[^"\\]|\\[\s\S])*"/g,
+    ),
+  ].some(([, escaped]) => escaped !== undefined)
+
+// An append of a list (`x+=(1)`), which a command may follow as it follows `x=1`
+const APPENDS = /^([A-Za-z_]\w*)\+=\(/
+// Reads such a word before a command as an assignment to its name, of a value the reader cannot read
+function append(w: Word, name: string): void {
+  Object.assign(w, unknown("an appended value"), { value: `${name}=${UNKNOWN}` })
+}
+
+// Whether the text of a word opens an array's list at its paren
+const ARRAY = /^[A-Za-z_]\w*(?:\[[\s\S]*\])?\+?=$/
+function listed(src: string, start: number, paren: number): boolean {
+  spend((paren - start) >> 4)
+  return ARRAY.test(src.slice(start, paren).replaceAll("\\\n", ""))
+}
+// The word after a command's reserved words, its `time` and its assignments, a `function`'s name passed over with them
+const programAt = firstOf((w, before) =>
+  w.quoted
+    ? !/^[A-Za-z_]\w*(?:\[[^=]*\])?\+?=/.test(w.source ?? "")
+    : !(
+        MARKERS.has(w.value) ||
+        w.value === "function" ||
+        w.value === "time" ||
+        /^[A-Za-z_][^=]*=/.test(w.value) ||
+        (before && !before.quoted && before.value === "function") ||
+        (before && !before.quoted && before.value === "time" && w.value === "-p")
+      ),
+)
+const programOf = (words: Word[]): Word | undefined => words[programAt(words)]
+// Where the first word that is no reserved one stands
+const plainAt = firstOf((w) => w.quoted || !MARKERS.has(w.value))
+
+// Where the first word that passes stands, -1 for none, looked for once in a list that grows by its end
+function firstOf(test: (w: Word, before?: Word) => boolean): (words: Word[]) => number {
+  const held = new WeakMap<Word[], { at: number; found: boolean; word: Word }>()
+  return (words) => {
+    const last = held.get(words)
+    const same = last && words[last.at] === last.word
+    if (same && last.found) return last.at
+    for (let at = same ? last.at + 1 : 0; at < words.length; at++) {
+      const word = words[at]
+      const found = test(word, words[at - 1])
+      held.set(words, { at, found, word })
+      if (found) return at
+    }
+    return -1
+  }
+}
+// Whether a word after these is one the shell takes an array's list in: an assignment before the program, or a declaration's
+const assigns = (lead: Word[]): boolean => {
+  const program = programOf(lead)
+  return !program || DECLARES.has(program.value)
+}
+// Where the line at `at` ends
+function lineEnd({ src }: Lexer, at: number): number {
+  const stop = src.indexOf("\n", at)
+  const end = stop === -1 ? src.length : stop
+  spend((end - at) >> 4)
+  return end
+}
+// Whether the rest of the line at `at` holds a quote, a paren, an expansion or a redirect
+const busy = (lx: Lexer, at: number): boolean =>
+  /['"\\`()<$]/.test(lx.src.slice(at, lineEnd(lx, at)))
+
 const GLOB_CHARS = /[*?[{(]/
 
 // A brace list or sequence the shell expands, its close found by a lookahead once, so a { with no } costs its length rather than its square
@@ -1911,49 +2318,70 @@ function double(lx: Lexer): Text {
       lx.i++
     }
   }
+  if (lx.i >= src.length) unclosed(lx)
   lx.i++
   return out
+}
+
+function single(lx: Lexer): void {
+  const close = lx.src.indexOf("'", lx.i + 1)
+  if (close === -1) unclosed(lx)
+  lx.i = (close === -1 ? lx.src.length : close) + 1
 }
 
 function ansi(lx: Lexer): Text {
   const { src } = lx
   let i = lx.i + 2
   while (i < src.length && src[i] !== "'") i += src[i] === "\\" ? 2 : 1
+  if (i >= src.length) unclosed(lx)
   const raw = src.slice(lx.i + 2, Math.min(i, src.length))
   lx.i = i + 1
   return { value: decode(raw, true) }
 }
 
-// `plain` is set where a quote is a plain character (inside double quotes, an unquoted heredoc's body), so a `${…}` or `$((…))` ends at its brace or parenthesis whatever quote sits before it and its text is read by textCommands(), which reaches each substitution past a quote.
+// ${NAME:?message} and ${NAME?message} expand to NAME's value whenever it is set and not empty, the only way a known one is
+const NAMED = /^\$\{([A-Za-z_]\w*|\d+)(?::?\?[^}]*)?\}$/
+
+// `plain` is set inside double quotes and an unquoted heredoc's body, where a quote outside a `${…}` or `$((…))` is a plain character.
 function dollar(lx: Lexer, plain = false): Text {
   tick()
   const { src } = lx
-  const readText = plain ? textCommands : inner
+  parted(lx, PARTED_DOLLAR)
   const next = src[lx.i + 1] ?? ""
   const variable = (name: string | undefined): Text =>
     name !== undefined && lx.known[name] !== undefined
       ? { value: lx.known[name], variable: name }
       : { ...unknown("a shell variable"), variable: name }
-  if (src.startsWith("$((", lx.i)) {
-    const end = balanced(src, lx.i + 1, "(", ")", plain)
-    readText(lx, src.slice(lx.i + 3, end - 2))
+  if (lx.flat && (next === "{" || src.startsWith("$((", lx.i))) {
+    const [open, close, width] = next === "{" ? ["{", "}", 1] : ["(", ")", 2]
+    const end = balanced(src, lx.i + 1, open, close, plain)
+    const text = src.slice(lx.i, end)
+    if (width === 1) lx.braces.push(text)
+    ;(plain ? textCommands : inner)(lx, src.slice(lx.i + 1 + width, end - width))
     lx.i = end
-    return unknown("an arithmetic expansion")
+    return width === 1 ? variable(NAMED.exec(text)?.[1]) : unknown("an arithmetic expansion")
+  }
+  if (!lx.flat && (next === "[" || src.startsWith("$((", lx.i))) {
+    lx.i++
+    if (arithmetic(lx, plain)) return unknown("an arithmetic expansion")
+    lx.i--
   }
   if (next === "(") {
     lx.i += 2
     const from = lx.commands.length
-    nest(lx)
+    const paren = lx.i - 1
+    whole(lx)
+    // bash ends `$((…)…)` where its parens pair, whatever comment one sits in
+    if (src[paren + 1] === "(" && attempt(lx, "group", paren)?.end !== lx.i) differs(lx)
     return substituted(lx.commands.slice(from), lx.known)
   }
   if (next === "{") {
-    const end = balanced(src, lx.i + 1, "{", "}", plain)
-    lx.braces.push(src.slice(lx.i, end))
-    // ${NAME:?message} and ${NAME?message} expand to NAME's value whenever it is set and not empty, the only way a known one is
-    const name = /^\$\{([A-Za-z_]\w*|\d+)(?::?\?[^}]*)?\}$/.exec(src.slice(lx.i, end))?.[1]
-    readText(lx, src.slice(lx.i + 2, end - 1))
-    lx.i = end
-    return variable(name)
+    const from = lx.i++
+    const at = lx.braces.push("") - 1
+    value(lx, "brace", plain)
+    const text = src.slice(from, lx.i)
+    lx.braces[at] = text
+    return variable(NAMED.exec(text)?.[1])
   }
   // zsh's $=X, $~X and $^X read X with a flag (a split, a glob, an array join)
   const flagged = /[=~^]/.test(next) && /[A-Za-z_]/.test(src[lx.i + 2] ?? "")
@@ -1967,6 +2395,10 @@ function dollar(lx: Lexer, plain = false): Text {
   }
   // the shell's pid is digits whatever its value, so a path built around it is judged by where it lands
   if (next === "$") {
+    // zsh reads `$$'…'` as a `$` and a `$'…'`, whose backslash may keep its quote
+    if (!plain && /^'[^']*\\/.test(src.slice(lx.i + 2, lx.i + 2 + 4096))) differs(lx)
+    // and `$$` before a bracket as a `$` and the expansion the next one opens
+    if (/^(?:[([]|\{(?![\w:.,/%+=?-]*\}))/.test(src.slice(lx.i + 2, lx.i + 258))) differs(lx)
     lx.i += 2
     return { value: "99999" }
   }
@@ -1982,20 +2414,224 @@ function dollar(lx: Lexer, plain = false): Text {
   return { value: "$" }
 }
 
-// Lexes an expansion's own text for the substitutions in it, so their commands are read.
+// Ends the reading at a value whose close the text does not hold, which neither shell runs, save where one may stay open
+function unclosed(lx: Lexer): void {
+  if (lx.loose || lx.flat) return
+  const open = new RangeError(OPEN)
+  if (!lx.tail) throw open
+  noteUnread(causeOf(open))
+}
+
+// Ends the reading at a value the two shells end apart
+function differs(lx: Lexer): void {
+  if (!lx.flat) throw new RangeError(APART)
+}
+
+// Reads a substitution, whose own values close whatever text it stands in
+function whole(lx: Lexer, nested = true): void {
+  if (lx.flat) return list(lx, lx.scopes.push(lx.scope) - 1, nested)
+  const { loose, tail } = lx
+  const pending: Pending[] = []
+  lx.loose = false
+  lx.tail = false
+  try {
+    list(lx, lx.scopes.push(lx.scope) - 1, nested, undefined, pending)
+  } finally {
+    lx.loose = loose
+    lx.tail = tail
+  }
+  // bash reads the body of a heredoc still waiting past the substitution's close, and zsh reads none
+  if (pending.length > 0) differs(lx)
+}
+
+// An array's list, a `${…}`, a glob group, `((…))` from its second paren, and the old `$[…]`
+type Kind = "array" | "brace" | "group" | "math" | "old"
+const ENCLOSED = { array: "()", brace: "{}", group: "()", math: "()", old: "[]" }
+
+// Reads a value's text from its opener to its close as the shells do, each command in it joining the line's: quotes, substitutions and an array's comments hold no close. True where the shells may read what it passed apart: an array's comment, a `;` or `&` in a group, or a quote, backslash or uneven bracket in arithmetic.
+function value(lx: Lexer, kind: Kind, plain = false): boolean {
+  const { tail } = lx
+  lx.tail = false
+  try {
+    return valueText(lx, kind, plain)
+  } finally {
+    lx.tail = tail
+  }
+}
+
+function valueText(lx: Lexer, kind: Kind, plain: boolean): boolean {
+  const { src } = lx
+  const [open, close] = ENCLOSED[kind]
+  const math = kind === "math" || kind === "old"
+  let odd = false
+  let depth = 0
+  // brackets left open in `((…))`, or parens in `$[…]`, which zsh reads as no arithmetic
+  let uneven = 0
+  // where the line ends on which bash gives up an array's list and reads the next as commands, at an operator or a group in it
+  let given = -1
+  const giveUp = () => {
+    if (given === -1) given = lineEnd(lx, lx.i)
+  }
+  // where the apostrophe pairs that bash opened last
+  let mate = -1
+  // whether a word may start here
+  let fresh = false
+  while (lx.i < src.length) {
+    tick()
+    const c = src[lx.i]
+    const next = src[lx.i + 1] ?? ""
+    const starts: boolean = fresh
+    fresh = false
+    if (c === "\\") {
+      if (math && next !== "\n") odd = true
+      fresh = starts && next === "\n"
+      lx.i += 2
+    } else if (c === "'" && lx.i === mate) lx.i++
+    else if (c === "'" && (plain || math)) {
+      const paired = src.indexOf("'", lx.i + 1)
+      const held = src.slice(lx.i + 1, paired === -1 ? src.length : paired)
+      if (math) odd ||= paired === -1 || /[()[\]"'\\$`]/.test(held)
+      // bash pairs an apostrophe in a quoted `${…}`, and zsh takes it as a character
+      else if (paired !== -1 && !lx.loose && /["`]|\\(?!\w)/.test(held)) differs(lx)
+      if (!math) mate = paired
+      lx.i = math && !odd ? paired + 1 : lx.i + 1
+    } else if (c === "'") single(lx)
+    else if (c === '"') {
+      lx.i++
+      const text = double(lx)
+      if (math) odd ||= lx.i > src.length || /[()[\]']/.test(text.value)
+    } else if (c === "$" && next === "'" && !plain && !math) ansi(lx)
+    else if (c === "$" && next === '"' && !plain) lx.i++
+    else if (c === "$") dollar(lx, plain)
+    else if (c === "`") backtick(lx)
+    else if (!plain && !math && next === "(" && (c === "<" || c === ">" || (c === "=" && starts))) {
+      const from = lx.i
+      procSub(lx)
+      // zsh reads the text of one in a `${…}` as plain words
+      if (kind === "brace" && /[#}]|<</.test(src.slice(from, lx.i))) differs(lx)
+    } else if (kind === "array" && c === "=" && src.startsWith("=(", lx.i + 1)) {
+      lx.i++
+      procSub(lx)
+    } else if (kind === "array" && c === "#" && depth === 1 && starts) {
+      odd = true
+      lx.i = lineEnd(lx, lx.i)
+    } else {
+      lx.i++
+      if (c === open && !(kind === "brace" && plain && depth > 0)) depth++
+      else if (c === close && (--depth === 0 || kind === "brace")) {
+        if (depth > 0) braceAfter(lx, depth)
+        if (given !== -1 && given < lx.i && src.slice(given, lx.i - 1).trim() !== "") differs(lx)
+        if (given >= lx.i) lx.anew = given
+        return odd || uneven !== 0
+      }
+      if (math && c === (kind === "math" ? "[" : "(")) uneven++
+      else if (math && c === (kind === "math" ? "]" : ")")) uneven--
+      // zsh ends a glob group's word at a `;` or a `&` in it
+      if (kind === "group" && (c === ";" || c === "&")) odd = true
+      if (kind === "array" && (depth > 1 || /[;&|<>]/.test(c))) giveUp()
+      fresh = BREAK.has(c) && c !== ")"
+    }
+  }
+  unclosed(lx)
+  return odd
+}
+
+// bash ends a bare `${…}` at its first `}`, where zsh takes one for each `{` in it
+function braceAfter(lx: Lexer, open: number): void {
+  const { i: from, src } = lx
+  let depth = open
+  for (let i = from; i < src.length && depth > 0; i++) {
+    tick()
+    const c = src[i]
+    if (c === "{") depth++
+    else if (c === "}") depth--
+    else if (/['"\\#`()<$]/.test(c)) {
+      if (src.includes("}", i)) differs(lx)
+      return
+    }
+  }
+}
+
+// Where the value at `at` ends, on a reading aside, and whether the shells may read it apart; undefined where it has no close
+function attempt(
+  lx: Lexer,
+  kind: Kind,
+  at: number,
+  plain = false,
+): { end: number; odd: boolean } | undefined {
+  const key = `${kind} ${plain} ${lx.src.length} ${at}`
+  let end = lx.ends.get(key)
+  if (end === undefined) {
+    const sub: Lexer = { ...aside(lx), i: at, loose: false }
+    try {
+      const odd = value(sub, kind, plain)
+      end = odd ? -sub.i : sub.i
+    } catch (error) {
+      if (!(error instanceof RangeError) || error.message !== OPEN) throw error
+      end = 0
+    }
+    lx.ends.set(key, end)
+  }
+  return end === 0 ? undefined : { end: Math.abs(end), odd: end < 0 }
+}
+
+// Where the glob group at lx.i ends, 0 where it has no close
+function groupEnd(lx: Lexer): number {
+  return attempt(lx, "group", lx.i)?.end ?? 0
+}
+
+// Where the arithmetic at lx.i ends, `((…))` or `$[…]`'s bracket, 0 where the shells read commands: its second paren's close has no other right behind it
+function mathEnd(lx: Lexer, plain = false): number {
+  const { src, i: at } = lx
+  const old = src[at] === "["
+  const tried = attempt(lx, old ? "old" : "math", old ? at : at + 1, plain)
+  const closed = tried !== undefined && (old || src[tried.end] === ")")
+  if (
+    tried
+      ? tried.odd && (closed || closes(src, at, true) || closes(src, at, false))
+      : closes(src, at, false)
+  )
+    differs(lx)
+  return closed ? tried.end + (old ? 0 : 1) : 0
+}
+
+// Whether `((…))` or `$[…]` closes as arithmetic with each quote pairing, or each a plain character
+function closes(src: string, at: number, quotes: boolean): boolean {
+  const old = src[at] === "["
+  const end = paired(src, old ? at : at + 1, quotes)
+  return end > 0 && (old || src[end] === ")")
+}
+
+// Where the paren or bracket at `at` pairs, whatever else opens in it, 0 where it does not
+function paired(src: string, at: number, quotes: boolean): number {
+  const [open, close] = src[at] === "[" ? "[]" : "()"
+  let depth = 0
+  for (let i = at; i < src.length; i++) {
+    tick()
+    const c = src[i]
+    if (c === "\\") i++
+    else if (quotes && (c === "'" || c === '"')) {
+      i = src.indexOf(c, i + 1)
+      if (i === -1) return 0
+    } else if (c === open) depth++
+    else if (c === close && --depth === 0) return i + 1
+  }
+  return 0
+}
+
+// Lexes an expansion's own text by the flat rules for the substitutions in it, so their commands are read
 function inner(lx: Lexer, src: string): void {
-  const sub = { ...lx, i: 0, src }
+  const sub: Lexer = { ...lx, ends: new Map(), i: 0, src }
   while (sub.i < src.length) {
     tick()
     const from = sub.i
-    if ((src[sub.i] === "<" || src[sub.i] === ">" || src[sub.i] === "=") && src[sub.i + 1] === "(")
-      procSub(sub)
+    if (/[<>=]/.test(src[sub.i]) && src[sub.i + 1] === "(") procSub(sub)
     else word(sub)
     if (sub.i === from) sub.i++
   }
 }
 
-// `doubles` skips double-quoted text too, its backslashes escaping, as a zsh glob word's group reads it
+// Where the sign at `from` closes by the flat rules, the end of src where it does not; `doubles` skips double-quoted text too, its backslashes escaping, as a zsh glob word's group reads it
 function balanced(
   src: string,
   from: number,
@@ -2021,6 +2657,18 @@ function balanced(
   return src.length
 }
 
+// Reads the arithmetic at lx.i, true once past it
+function arithmetic(lx: Lexer, plain = false): boolean {
+  const end = mathEnd(lx, plain)
+  if (end === 0) return false
+  if (lx.src[lx.i] === "(") lx.i++
+  const old = lx.src[lx.i] === "["
+  value(lx, old ? "old" : "math", plain)
+  if (!old) lx.i++
+  if (lx.i !== end) differs(lx)
+  return true
+}
+
 function backtick(lx: Lexer): Text {
   const { src } = lx
   let i = lx.i + 1
@@ -2031,8 +2679,9 @@ function backtick(lx: Lexer): Text {
       i += 2
     } else inner += src[i++]
   }
+  if (i >= src.length) unclosed(lx)
   lx.i = i + 1
-  list({ ...lx, i: 0, src: inner }, lx.scopes.push(lx.scope) - 1, false)
+  whole({ ...lx, ends: new Map(), i: 0, src: inner }, false)
   return unknown("a command substitution")
 }
 
@@ -2594,13 +3243,17 @@ export async function run(
     throw deep
   }
   running++
+  // a script in a text read by the flat rules is read by them too
+  const reading: Reading = readingOf.getStore() ?? {}
+  const flat = lexed.flat ? 1 : 0
+  reading.flat = (reading.flat ?? 0) + flat
   try {
-    const read = () => runAll(lexed, env, visit, builtins)
-    return await (readingOf.getStore() ? read() : withReading({}, read))
+    return await withReading(reading, () => runAll(lexed, env, visit, builtins))
   } catch (error) {
     noteUnread(causeOf(error))
     throw error
   } finally {
+    reading.flat -= flat
     running--
   }
 }

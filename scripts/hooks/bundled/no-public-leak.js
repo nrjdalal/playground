@@ -7496,7 +7496,10 @@ var MAX_BYTES = 1048576;
 var MAX_SCRIPT = 131072;
 var LARGE = "a text too large to read";
 var DEEP = "scripts nested too deep";
+var OPEN = "a value with no end";
+var APART = "a value the shells end apart";
 var PAST = "past the hook's time";
+var LONG = "more steps than the reader takes for a call";
 var SCRIPT_LARGE = "a script too large to read";
 var SLOTS = "too many run-slot runs in one call, or inside one another";
 var deadlines = new AsyncLocalStorage3;
@@ -7510,10 +7513,13 @@ var withReading = (reading, body) => readingOf.run(reading, body);
 var OWN_WORDS = [
   SCRIPT_LARGE,
   LARGE,
+  LONG,
   "Maximum call stack size exceeded.",
   PAST,
   DEEP,
+  OPEN,
   SLOTS,
+  APART,
   'Executable not found in $PATH: "git"'
 ];
 var causeOf = (error) => {
@@ -7544,9 +7550,24 @@ function countSlot(deep) {
 }
 var steps = 0;
 function tick2() {
-  if (++steps % 1024 === 0)
-    pastDeadline();
+  if (++steps % 1024 !== 0)
+    return;
+  pastDeadline();
+  spend(1024);
 }
+function spend(taken) {
+  const reading = readingOf.getStore();
+  if (!reading)
+    return;
+  const all = reading.steps ??= { taken: 0 };
+  all.taken += taken;
+  if (all.taken <= MAX_STEPS)
+    return;
+  const long = new RangeError(LONG);
+  noteUnread(causeOf(long));
+  throw long;
+}
+var MAX_STEPS = 2000000;
 function lexScript(value, env) {
   if (deadlines.getStore() !== undefined && value.length > MAX_SCRIPT)
     throw new RangeError(SCRIPT_LARGE);
@@ -8453,25 +8474,32 @@ function decode2(raw, ansi = false) {
     return ESCAPES[other ?? ""] ?? whole;
   });
 }
-function lex(src, known = {}) {
+function lex(src, known = {}, flat = !!readingOf.getStore()?.flat) {
   try {
-    return lexAll(src, known);
+    const lexed = lexAll(src, known, flat);
+    const reading = readingOf.getStore();
+    if (reading && !flat)
+      reading.otherwise ||= !alike(reading, lexed, src, known);
+    return lexed;
   } catch (error) {
     noteUnread(causeOf(error));
     throw error;
   }
 }
-function lexAll(src, known) {
-  const lx = {
-    braces: [],
-    commands: [],
-    i: 0,
-    known,
-    scope: 0,
-    scopes: [-1],
-    src,
-    token: freshToken()
-  };
+var lexer = (src, known = {}) => ({
+  braces: [],
+  commands: [],
+  ends: new Map,
+  i: 0,
+  known,
+  scope: 0,
+  scopes: [-1],
+  src,
+  token: freshToken()
+});
+var aside = (lx) => ({ ...lx, braces: [], commands: [], scopes: [-1] });
+function lexAll(src, known, flat) {
+  const lx = { ...lexer(src, known), flat, tail: true };
   list(lx, 0, false);
   calledAgain(lx.commands, src);
   if (lx.commands.some((c) => c.words.some((w) => /^chpwd/.test(w.value))))
@@ -8480,7 +8508,32 @@ function lexAll(src, known) {
   braced(lx.commands);
   for (const c of casePatterns(lx.commands, true))
     c.casePattern = true;
-  return { braces: lx.braces, commands: lx.commands, scopes: lx.scopes };
+  return { braces: lx.braces, commands: lx.commands, flat, scopes: lx.scopes };
+}
+function alike({ steps = { taken: 0 } }, lexed, src, known) {
+  const held = steps.alike ??= new Map;
+  const key = JSON.stringify([src, known]);
+  if (!held.has(key))
+    held.set(key, print(lexed) === print(lexAll(src, known, true)));
+  return held.get(key);
+}
+function print(lexed) {
+  const { commands } = lexed;
+  const places = new Map(commands.map((c, k) => [c, k]));
+  const chains = new Map;
+  const held = { ...lexed, flat: undefined };
+  return JSON.stringify(held, function(key, value) {
+    if (key === "chain") {
+      if (!chains.has(value))
+        chains.set(value, chains.size);
+      return chains.get(value);
+    }
+    if (key === "inner" && value) {
+      const members = this.group ? value() : [];
+      return [places.get(members[0]), members.length];
+    }
+    return this === commands ? value : places.get(value) ?? value;
+  });
 }
 var BRACED = new Set([
   "elif",
@@ -8506,6 +8559,7 @@ function braced(commands) {
   }
 }
 function calledAgain(commands, src) {
+  let called;
   for (const [k, open] of commands.entries()) {
     const [first, second] = open.words;
     if (!open.held || !first || first.quoted)
@@ -8514,6 +8568,8 @@ function calledAgain(commands, src) {
     const word = first.value === "function" ? second : open.group && before?.length === 1 ? before[0] : undefined;
     if (!word)
       continue;
+    spend(commands.length + src.length >> 4);
+    called ??= commands.map(callee);
     let end = k;
     for (let balance = 0;end < commands.length; end++) {
       const reserved = markers(commands[end].words);
@@ -8531,13 +8587,13 @@ function calledAgain(commands, src) {
         c.repeated = true;
       continue;
     }
-    const outside = commands.filter((_, at) => at < k - 1 || at > end).map(callee);
+    const outside = called.filter((_, at) => at < k - 1 || at > end);
     const calls = outside.filter((w) => w?.value === name);
     const others = outside.some((w) => w !== undefined && (w.unknown !== undefined || !w.quoted && (w.value === "eval" || w.value === "source" || w.value === ".")));
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const files = commands.flatMap((c) => c.redirects).filter((r) => r.target?.value === name).length;
     const mentions = (src.match(new RegExp(`(?<![\\w.:-])${escaped}(?![\\w.:-])`, "g"))?.length ?? 0) - files;
-    const call = commands.find((c, at) => (at < k - 1 || at > end) && callee(c)?.value === name);
+    const call = commands.find((_, at) => (at < k - 1 || at > end) && called[at]?.value === name);
     const once = mentions === 2 && calls.length === 1 && !others && !call?.repeated && !call?.kept;
     if (!once)
       for (const c of body)
@@ -8547,21 +8603,21 @@ function calledAgain(commands, src) {
 function callee(cmd) {
   return cmd.words.find((w) => w.quoted || !(ASSIGN.test(w.value) || MARKERS.has(w.value) || BUILTIN.has(w.value) || w.value.startsWith("-")));
 }
-function nest(lx, inherit) {
-  list(lx, lx.scopes.push(lx.scope) - 1, true, inherit);
+function nest(lx, inherit, shared) {
+  list(lx, lx.scopes.push(lx.scope) - 1, true, inherit, shared);
 }
-function list(lx, scope, nested, inherit) {
+function list(lx, scope, nested, inherit, shared) {
   const outer = lx.scope;
   lx.scope = scope;
   try {
-    walk(lx, scope, nested, inherit);
+    walk(lx, scope, nested, inherit, shared);
   } finally {
     lx.scope = outer;
   }
 }
-function walk(lx, scope, nested, inherit) {
+function walk(lx, scope, nested, inherit, shared) {
   const { src } = lx;
-  const pending = [];
+  const pending = shared ?? [];
   const fedOpens = [];
   const fresh = () => {
     const braceFed = fedOpens.at(-1);
@@ -8579,6 +8635,40 @@ function walk(lx, scope, nested, inherit) {
   const counted = [];
   let after = "";
   const bodies = [];
+  const cases = [];
+  let testing = false;
+  const said = () => {
+    if (lx.flat)
+      return;
+    const at = cmd.words.length - 1;
+    const { quoted, value } = cmd.words[at];
+    const state = cases.at(-1);
+    const leads = () => {
+      const plain = plainAt(cmd.words);
+      return plain < 0 || plain >= at;
+    };
+    if (state === "word")
+      cases[cases.length - 1] = "in";
+    else if (state === "in") {
+      if (!quoted && value === "{" && nested)
+        differs(lx);
+      if (!quoted && value === "in")
+        cases[cases.length - 1] = "pattern";
+      else
+        cases.pop();
+    } else if (quoted)
+      return;
+    else if (value === "esac" && state && leads())
+      cases.pop();
+    else if (state === "pattern")
+      return;
+    else if (value === "case" && (leads() || at === 2 && !cmd.words[0].quoted && cmd.words[0].value === "repeat"))
+      cases.push("word");
+    else if (value === "[[" && leads())
+      testing = true;
+    else if (value === "]]")
+      testing = false;
+  };
   const heads = [];
   const end = (op) => {
     const done = cmd;
@@ -8688,6 +8778,12 @@ function walk(lx, scope, nested, inherit) {
     tick2();
     const c = src[lx.i];
     const redirect = REDIRECT.exec(src.slice(lx.i, lx.i + 8));
+    parted(lx);
+    if (lx.anew !== undefined && lx.i >= lx.anew) {
+      if (lx.i > lx.anew || pending.length > 0)
+        differs(lx);
+      lx.anew = undefined;
+    }
     if (c === " " || c === "\t")
       lx.i++;
     else if (c === "\\" && src[lx.i + 1] === `
@@ -8705,16 +8801,53 @@ function walk(lx, scope, nested, inherit) {
     } else if (c === ")") {
       lx.i++;
       end(")");
-      if (nested)
+      if (cases.at(-1) === "pattern")
+        cases[cases.length - 1] = "body";
+      else if (nested)
         return;
     } else if (c === "(") {
-      const twin = globOpens(cmd, src, lx.i) ? globTwin(lx, cmd) : undefined;
-      lx.i++;
+      const twin = globOpens(cmd, lx) ? globTwin(lx, cmd) : undefined;
+      const pattern = cases.at(-1) === "pattern";
+      const next = src[lx.i + 1];
+      const math = !lx.flat && !testing && !pattern && next === "(";
+      const sum = math ? mathEnd(lx) : 0;
+      const grouped = !lx.flat && next !== ")" && (testing || pattern || !sum && argues(cmd));
+      const stop = grouped ? groupEnd(lx) : sum;
+      const sure = !grouped || testing;
+      const at = lx.i++;
       const piped = cmd.words.length === 0 && cmd.redirects.length === 0 ? cmd.stdin : undefined;
       end(";");
       const from = lx.commands.length;
       const scope = lx.scopes.length;
-      nest(lx, piped);
+      if (stop > 0 && sure) {
+        const cut = { ...lx, loose: true, src: src.slice(0, stop) };
+        nest(cut, piped);
+        lx.i = at;
+        if (cut.i !== stop || src[stop - 1] !== ")")
+          value(lx, "group");
+        lx.i = stop;
+        lx.orRun = cut.orRun;
+        lx.token = cut.token;
+      } else {
+        const waiting = grouped ? [] : pending;
+        nest(lx, piped, lx.flat ? undefined : waiting);
+        if (grouped && waiting.length > 0)
+          differs(lx);
+      }
+      if (stop > 0 && (lx.i !== stop || src[stop] === "#") || grouped && testing && paired(src, at, true) !== stop)
+        differs(lx);
+      if (math && sum === 0 && src.slice(at, lx.i).split(`
+`).some((line) => /['"\\`()$]/.test(line.slice(noteAt(line)))))
+        differs(lx);
+      if (pattern) {
+        const [blank, after] = /^((?:[ \t]|\\\n)*)([\s\S]?)/.exec(src.slice(lx.i, lx.i + 64)).slice(1);
+        if (after !== ")") {
+          if (nested && blank === "" && after !== `
+` && after !== "")
+            differs(lx);
+          cases[cases.length - 1] = "body";
+        }
+      }
       cmd.group = true;
       const members = topLevel(lx.commands.slice(from), scope);
       cmd.inner = () => members;
@@ -8722,20 +8855,24 @@ function walk(lx, scope, nested, inherit) {
         twins.set(cmd, twin);
     } else if ((c === "<" || c === ">" || c === "=") && src[lx.i + 1] === "(") {
       const from = lx.i;
-      cmd.words.push(procSub(lx));
+      cmd.words.push(glued(lx, procSub(lx)));
+      said();
       past(from)?.words.push(cmd.words[cmd.words.length - 1]);
     } else if (redirect) {
       const from = lx.i;
       lx.i += redirect[0].length;
-      while (src[lx.i] === " " || src[lx.i] === "\t")
-        lx.i++;
+      while (/[ \t]/.test(src[lx.i] ?? "") || !lx.flat && src.startsWith("\\\n", lx.i))
+        lx.i += src[lx.i] === "\\" ? 2 : 1;
       const [, fd] = redirect;
       const op = redirect[2].replace(/!$/, "|").replace(/^(>[>&])\|$/, "$1");
-      const target = src.startsWith("<(", lx.i) || src.startsWith("=(", lx.i) ? procSub(lx) : word(lx);
+      const target = src.startsWith("<(", lx.i) || src.startsWith("=(", lx.i) ? glued(lx, procSub(lx)) : word(lx);
       const entry = { fd, op, target };
       if (op === "<<" || op === "<<-") {
+        const bare = target.source?.replace(/\\[\s\S]|(?<!\$)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*")/g, "");
+        if (/^(?:$|#)/.test(target.source ?? "x") || /\$"|(?:^|[^$])\(/.test(bare ?? ""))
+          differs(lx);
         pending.push({
-          delim: target.value,
+          delim: lx.flat || target.source === undefined ? target.value : endWord(target.source),
           quoted: target.quoted,
           redirect: entry,
           strip: op === "<<-"
@@ -8748,19 +8885,79 @@ function walk(lx, scope, nested, inherit) {
     } else if (c === ";" || c === "&" || c === "|") {
       const two = src.slice(lx.i, lx.i + 2);
       const op = ["&&", ";;", "|&", "||"].includes(two) ? two : c;
+      if (cases.at(-1) === "body" && [";;", ";&", ";|"].includes(two))
+        cases[cases.length - 1] = "pattern";
       lx.i += op.length;
       end(op);
     } else {
+      const { words } = cmd;
+      const before = words.at(-1);
+      const name = !lx.flat && APPENDS.exec(before?.source ?? "")?.[1];
+      if (name && !programOf(words))
+        append(before, name);
       const from = lx.i;
-      cmd.words.push(word(lx));
+      words.push(subscripted(lx, words) ?? word(lx, false, words));
+      said();
       if (lx.i === from)
         lx.i++;
       else
         past(from)?.words.push(cmd.words[cmd.words.length - 1]);
     }
   }
-  heredocs(lx, pending, nested);
+  if (!shared)
+    heredocs(lx, pending, nested);
   end(";");
+  if (nested)
+    unclosed(lx);
+}
+function noteAt(line) {
+  const found = /(?:^|[\s;&|(])#/.exec(line);
+  return found ? found.index + found[0].length : line.length;
+}
+var LOOPS = new Set(["for", "foreach", "select"]);
+function argues({ words }) {
+  const [head] = words;
+  if (head && !head.quoted && LOOPS.has(head.value))
+    return false;
+  return programOf(words) !== undefined;
+}
+function glued(lx, out) {
+  if (!lx.flat && lx.src[lx.i] === "#")
+    merge2(out, word(lx));
+  return out;
+}
+var PARTED = /(?:[<>=(](?:\\\n)+\(|<(?:\\\n)+[<>&]|<<(?:\\\n)+[-<]|>(?:\\\n)+[>&|!]|;(?:\\\n)+[;&|]|&(?:\\\n)+[>&]|\|(?:\\\n)+[|&])/y;
+var PARTED_DOLLAR = /\$(?:\\\n)+[\w({['"]/y;
+function parted(lx, form = PARTED) {
+  const { src, i } = lx;
+  const at = src[i + 1] === "<" ? i + 2 : i + 1;
+  if (src[at] !== "\\" || src[at + 1] !== `
+`)
+    return;
+  form.lastIndex = i;
+  if (form.test(src))
+    differs(lx);
+}
+var SUBSCRIPT = /[A-Za-z_](?:\w|\\\n)*\[/y;
+function subscripted(lx, lead) {
+  const { src, i: from } = lx;
+  SUBSCRIPT.lastIndex = from;
+  if (lx.flat || !SUBSCRIPT.test(src) || programOf(lead))
+    return;
+  const at = SUBSCRIPT.lastIndex - 1;
+  const tried = attempt(lx, "old", at);
+  if (!tried)
+    return;
+  if (!tried.odd && !/(?:^|[\s;&|<>()])#|<</.test(src.slice(at + 1, tried.end - 1)))
+    return;
+  if (tried.odd || /[\n;&|()]/.test(src.slice(at, tried.end)))
+    differs(lx);
+  lx.i = at;
+  value(lx, "old");
+  const out = { quoted: false, value: src.slice(from, lx.i) };
+  merge2(out, word(lx));
+  out.source = src.slice(from, lx.i);
+  return out;
 }
 function topLevel(cmds, scope) {
   const fed = new Set(cmds.map((c) => c.stdin));
@@ -8770,16 +8967,22 @@ function procSub(lx) {
   lx.i += 2;
   const from = lx.commands.length;
   const scope = lx.scopes.length;
-  nest(lx);
+  whole(lx);
   return {
     procs: topLevel(lx.commands.slice(from), scope),
     quoted: false,
     ...unknown2("a process substitution")
   };
 }
+function endWord(source) {
+  return source.replace(/\$'((?:[^'\\]|\\[\s\S])*)'|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"|\\([\s\S])/g, (_, ansi, single, double, escaped) => ansi !== undefined ? decode2(ansi, true) : single ?? double?.replace(/\\(?:\n|([$`"\\]))/g, "$1") ?? (escaped === `
+` ? "" : escaped ?? ""));
+}
 function heredocs(lx, pending, nested) {
   for (const doc of pending.splice(0)) {
     const lines = [];
+    let joined = "";
+    let joins = false;
     while (lx.i < lx.src.length) {
       tick2();
       const start = lx.i;
@@ -8787,14 +8990,20 @@ function heredocs(lx, pending, nested) {
 `, start);
       const stop = newline === -1 ? lx.src.length : newline;
       const raw = lx.src.slice(start, stop);
-      const line = doc.strip ? raw.replace(/^\t+/, "") : raw;
+      const line = doc.strip && !joins ? raw.replace(/^\t+/, "") : raw;
+      if (doc.strip && joins && joined === "" && raw.replace(/^\t+/, "") === doc.delim && line !== doc.delim)
+        differs(lx);
       lx.i = stop + 1;
-      if (line === doc.delim)
+      joins = !lx.flat && !doc.quoted && /(?:^|[^\\])(?:\\\\)*\\$/.test(line);
+      if (!joins && joined + line === doc.delim)
         break;
-      if (nested && line.startsWith(`${doc.delim})`)) {
+      if (nested && !joined && line.startsWith(`${doc.delim})`)) {
+        if (lastEnd(lx, doc) >= lx.i)
+          differs(lx);
         lx.i = start + raw.length - line.length + doc.delim.length;
         break;
       }
+      joined = joins ? joined + line.slice(0, -1) : "";
       lines.push(line);
     }
     const body = lines.map((line) => `${line}
@@ -8804,19 +9013,40 @@ function heredocs(lx, pending, nested) {
       textCommands(lx, body);
   }
 }
+function lastEnd({ ends, src }, { delim, strip }) {
+  const key = `line ${strip} ${src.length} ${delim}`;
+  let last = ends.get(key);
+  if (last === undefined) {
+    spend(src.length >> 4);
+    last = -1;
+    let at = 0;
+    for (const line of src.split(`
+`)) {
+      if ((strip ? line.replace(/^\t+/, "") : line) === delim)
+        last = at;
+      at += line.length + 1;
+    }
+    ends.set(key, last);
+  }
+  return last;
+}
 function textCommands(lx, text) {
-  const sub = { ...lx, i: 0, src: text };
-  while (sub.i < text.length) {
+  const sub = { ...lx, ends: new Map, i: 0, loose: true, src: text };
+  const sign = /[\\$`]/g;
+  spend(text.length >> 4);
+  for (;; ) {
     tick2();
-    const c = text[sub.i];
-    if (c === "\\")
+    sign.lastIndex = sub.i;
+    const found = sign.exec(text);
+    if (!found)
+      return;
+    sub.i = found.index;
+    if (found[0] === "\\")
       sub.i += 2;
-    else if (c === "$")
+    else if (found[0] === "$")
       dollar(sub, true);
-    else if (c === "`")
-      backtick(sub);
     else
-      sub.i++;
+      backtick(sub);
   }
 }
 function expandHeredoc(body) {
@@ -8824,7 +9054,8 @@ function expandHeredoc(body) {
   const value = joined.replace(/\\([\\$`])/g, "$1");
   return /\$[\w{(@*#?!$-]|`/.test(joined.replace(/\\[\\$`]/g, "")) ? { unknown: "an expansion in an unquoted heredoc", value } : { value };
 }
-function globOpens(cmd, src, at) {
+function globOpens(cmd, lx) {
+  const { src, i: at } = lx;
   const program = cmd.words.findIndex((w) => w.quoted || !MARKERS.has(w.value));
   if (program < 0)
     return false;
@@ -8837,9 +9068,11 @@ function globOpens(cmd, src, at) {
     words = words.filter((w) => w !== dropped);
     ({ first } = parse3({ ...cmd, words }));
   }
-  const close = balanced(src, at, "(", ")", false, true);
+  if (first !== next || src[at + 1] === ")")
+    return false;
+  const close = lx.flat ? balanced(src, at, "(", ")", false, true) : groupEnd(lx) || src.length;
   const group = src.slice(at, close);
-  return first === next && src[at + 1] !== ")" && !group.includes("/") && plainAlternative(group, close < src.length && !/[\s;&|<>)]/.test(src[close])) && !subshellPrefix(lead) && !HEADERS.has(cmd.words[0]?.value ?? "");
+  return !group.includes("/") && plainAlternative(group, close < src.length && !/[\s;&|<>)]/.test(src[close])) && !subshellPrefix(lead) && !HEADERS.has(cmd.words[0]?.value ?? "");
 }
 function plainAlternative(group, glued) {
   let depth = 0;
@@ -8899,7 +9132,7 @@ function globTwin(lx, of) {
     words: [...of.words.slice(program), glob]
   };
 }
-function word(lx, opening = false) {
+function word(lx, opening = false, lead = []) {
   const { src } = lx;
   const start = lx.i;
   const out = { quoted: false, value: "" };
@@ -8913,12 +9146,34 @@ function word(lx, opening = false) {
       bare = bare.slice(0, -1);
       lx.i--;
       merge2(out, procSub(lx));
-    } else if (c === "(") {
+    } else if (c === "(" && lx.flat) {
       const end = balanced(src, lx.i, "(", ")", false, opening);
       out.value += src.slice(lx.i, end);
       bare += src.slice(lx.i, end);
       inner(lx, src.slice(lx.i + 1, end - 1));
       lx.i = end;
+    } else if (c === "(") {
+      const from = lx.i;
+      const array = /[=\n]/.test(src[from - 1]) && listed(src, start, from);
+      const spaced = !opening && /\s/.test(next) && !programOf(lead);
+      const commented = value(lx, array || spaced ? "array" : "group");
+      if (commented && !(array && assigns(lead)))
+        differs(lx);
+      if (array && !lx.tail && escapes(src.slice(from, lx.i)))
+        differs(lx);
+      out.value += src.slice(from, lx.i);
+      bare += src.slice(from, lx.i);
+      if (array && assigns(lead)) {
+        while (src.startsWith("\\\n", lx.i))
+          lx.i += 2;
+        if (src[lx.i] !== "#") {
+          if (lx.i < src.length && !BREAK.has(src[lx.i]))
+            differs(lx);
+          break;
+        }
+        if (busy(lx, lx.i))
+          differs(lx);
+      }
     } else if (c === "\\") {
       out.quoted = true;
       if (next !== `
@@ -8927,10 +9182,9 @@ function word(lx, opening = false) {
       lx.i += 2;
     } else if (c === "'") {
       out.quoted = true;
-      const close = src.indexOf("'", lx.i + 1);
-      const stop = close === -1 ? src.length : close;
-      out.value += src.slice(lx.i + 1, stop);
-      lx.i = stop + 1;
+      const from = lx.i + 1;
+      single(lx);
+      out.value += src.slice(from, lx.i - 1);
     } else if (c === '"') {
       out.quoted = true;
       lx.i++;
@@ -8969,6 +9223,50 @@ function word(lx, opening = false) {
     out.tilde = true;
   return out;
 }
+var escapes = (text) => [
+  ...text.matchAll(/\\(['"`();&|<>]|\$(?!\w))|\\[\s\S]|(?<=[\s(])#[^\n]*|\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|"(?:[^"\\]|\\[\s\S])*"/g)
+].some(([, escaped]) => escaped !== undefined);
+var APPENDS = /^([A-Za-z_]\w*)\+=\(/;
+function append(w, name) {
+  Object.assign(w, unknown2("an appended value"), { value: `${name}=${UNKNOWN}` });
+}
+var ARRAY = /^[A-Za-z_]\w*(?:\[[\s\S]*\])?\+?=$/;
+function listed(src, start, paren) {
+  spend(paren - start >> 4);
+  return ARRAY.test(src.slice(start, paren).replaceAll("\\\n", ""));
+}
+var programAt = firstOf((w, before) => w.quoted ? !/^[A-Za-z_]\w*(?:\[[^=]*\])?\+?=/.test(w.source ?? "") : !(MARKERS.has(w.value) || w.value === "function" || w.value === "time" || /^[A-Za-z_][^=]*=/.test(w.value) || before && !before.quoted && before.value === "function" || before && !before.quoted && before.value === "time" && w.value === "-p"));
+var programOf = (words) => words[programAt(words)];
+var plainAt = firstOf((w) => w.quoted || !MARKERS.has(w.value));
+function firstOf(test) {
+  const held = new WeakMap;
+  return (words) => {
+    const last = held.get(words);
+    const same = last && words[last.at] === last.word;
+    if (same && last.found)
+      return last.at;
+    for (let at = same ? last.at + 1 : 0;at < words.length; at++) {
+      const word = words[at];
+      const found = test(word, words[at - 1]);
+      held.set(words, { at, found, word });
+      if (found)
+        return at;
+    }
+    return -1;
+  };
+}
+var assigns = (lead) => {
+  const program = programOf(lead);
+  return !program || DECLARES.has(program.value);
+};
+function lineEnd({ src }, at) {
+  const stop = src.indexOf(`
+`, at);
+  const end = stop === -1 ? src.length : stop;
+  spend(end - at >> 4);
+  return end;
+}
+var busy = (lx, at) => /['"\\`()<$]/.test(lx.src.slice(at, lineEnd(lx, at)));
 var GLOB_CHARS = /[*?[{(]/;
 var BRACE_LIST = /\{(?=[^{}]*\})[^{}]*(?:,|\.\.)/;
 var BRACE = "a brace expansion";
@@ -8996,43 +9294,67 @@ function double(lx) {
       lx.i++;
     }
   }
+  if (lx.i >= src.length)
+    unclosed(lx);
   lx.i++;
   return out;
+}
+function single(lx) {
+  const close = lx.src.indexOf("'", lx.i + 1);
+  if (close === -1)
+    unclosed(lx);
+  lx.i = (close === -1 ? lx.src.length : close) + 1;
 }
 function ansi(lx) {
   const { src } = lx;
   let i = lx.i + 2;
   while (i < src.length && src[i] !== "'")
     i += src[i] === "\\" ? 2 : 1;
+  if (i >= src.length)
+    unclosed(lx);
   const raw = src.slice(lx.i + 2, Math.min(i, src.length));
   lx.i = i + 1;
   return { value: decode2(raw, true) };
 }
+var NAMED = /^\$\{([A-Za-z_]\w*|\d+)(?::?\?[^}]*)?\}$/;
 function dollar(lx, plain = false) {
   tick2();
   const { src } = lx;
-  const readText = plain ? textCommands : inner;
+  parted(lx, PARTED_DOLLAR);
   const next = src[lx.i + 1] ?? "";
   const variable = (name) => name !== undefined && lx.known[name] !== undefined ? { value: lx.known[name], variable: name } : { ...unknown2("a shell variable"), variable: name };
-  if (src.startsWith("$((", lx.i)) {
-    const end = balanced(src, lx.i + 1, "(", ")", plain);
-    readText(lx, src.slice(lx.i + 3, end - 2));
+  if (lx.flat && (next === "{" || src.startsWith("$((", lx.i))) {
+    const [open, close, width] = next === "{" ? ["{", "}", 1] : ["(", ")", 2];
+    const end = balanced(src, lx.i + 1, open, close, plain);
+    const text = src.slice(lx.i, end);
+    if (width === 1)
+      lx.braces.push(text);
+    (plain ? textCommands : inner)(lx, src.slice(lx.i + 1 + width, end - width));
     lx.i = end;
-    return unknown2("an arithmetic expansion");
+    return width === 1 ? variable(NAMED.exec(text)?.[1]) : unknown2("an arithmetic expansion");
+  }
+  if (!lx.flat && (next === "[" || src.startsWith("$((", lx.i))) {
+    lx.i++;
+    if (arithmetic(lx, plain))
+      return unknown2("an arithmetic expansion");
+    lx.i--;
   }
   if (next === "(") {
     lx.i += 2;
     const from = lx.commands.length;
-    nest(lx);
+    const paren = lx.i - 1;
+    whole(lx);
+    if (src[paren + 1] === "(" && attempt(lx, "group", paren)?.end !== lx.i)
+      differs(lx);
     return substituted(lx.commands.slice(from), lx.known);
   }
   if (next === "{") {
-    const end = balanced(src, lx.i + 1, "{", "}", plain);
-    lx.braces.push(src.slice(lx.i, end));
-    const name = /^\$\{([A-Za-z_]\w*|\d+)(?::?\?[^}]*)?\}$/.exec(src.slice(lx.i, end))?.[1];
-    readText(lx, src.slice(lx.i + 2, end - 1));
-    lx.i = end;
-    return variable(name);
+    const from = lx.i++;
+    const at = lx.braces.push("") - 1;
+    value(lx, "brace", plain);
+    const text = src.slice(from, lx.i);
+    lx.braces[at] = text;
+    return variable(NAMED.exec(text)?.[1]);
   }
   const flagged = /[=~^]/.test(next) && /[A-Za-z_]/.test(src[lx.i + 2] ?? "");
   if (flagged || /[A-Za-z_]/.test(next)) {
@@ -9045,6 +9367,10 @@ function dollar(lx, plain = false) {
     return variable(src.slice(from, lx.i));
   }
   if (next === "$") {
+    if (!plain && /^'[^']*\\/.test(src.slice(lx.i + 2, lx.i + 2 + 4096)))
+      differs(lx);
+    if (/^(?:[([]|\{(?![\w:.,/%+=?-]*\}))/.test(src.slice(lx.i + 2, lx.i + 258)))
+      differs(lx);
     lx.i += 2;
     return { value: "99999" };
   }
@@ -9055,12 +9381,212 @@ function dollar(lx, plain = false) {
   lx.i++;
   return { value: "$" };
 }
+function unclosed(lx) {
+  if (lx.loose || lx.flat)
+    return;
+  const open = new RangeError(OPEN);
+  if (!lx.tail)
+    throw open;
+  noteUnread(causeOf(open));
+}
+function differs(lx) {
+  if (!lx.flat)
+    throw new RangeError(APART);
+}
+function whole(lx, nested = true) {
+  if (lx.flat)
+    return list(lx, lx.scopes.push(lx.scope) - 1, nested);
+  const { loose, tail } = lx;
+  const pending = [];
+  lx.loose = false;
+  lx.tail = false;
+  try {
+    list(lx, lx.scopes.push(lx.scope) - 1, nested, undefined, pending);
+  } finally {
+    lx.loose = loose;
+    lx.tail = tail;
+  }
+  if (pending.length > 0)
+    differs(lx);
+}
+var ENCLOSED = { array: "()", brace: "{}", group: "()", math: "()", old: "[]" };
+function value(lx, kind, plain = false) {
+  const { tail } = lx;
+  lx.tail = false;
+  try {
+    return valueText(lx, kind, plain);
+  } finally {
+    lx.tail = tail;
+  }
+}
+function valueText(lx, kind, plain) {
+  const { src } = lx;
+  const [open, close] = ENCLOSED[kind];
+  const math = kind === "math" || kind === "old";
+  let odd = false;
+  let depth = 0;
+  let uneven = 0;
+  let given = -1;
+  const giveUp = () => {
+    if (given === -1)
+      given = lineEnd(lx, lx.i);
+  };
+  let mate = -1;
+  let fresh = false;
+  while (lx.i < src.length) {
+    tick2();
+    const c = src[lx.i];
+    const next = src[lx.i + 1] ?? "";
+    const starts = fresh;
+    fresh = false;
+    if (c === "\\") {
+      if (math && next !== `
+`)
+        odd = true;
+      fresh = starts && next === `
+`;
+      lx.i += 2;
+    } else if (c === "'" && lx.i === mate)
+      lx.i++;
+    else if (c === "'" && (plain || math)) {
+      const paired = src.indexOf("'", lx.i + 1);
+      const held = src.slice(lx.i + 1, paired === -1 ? src.length : paired);
+      if (math)
+        odd ||= paired === -1 || /[()[\]"'\\$`]/.test(held);
+      else if (paired !== -1 && !lx.loose && /["`]|\\(?!\w)/.test(held))
+        differs(lx);
+      if (!math)
+        mate = paired;
+      lx.i = math && !odd ? paired + 1 : lx.i + 1;
+    } else if (c === "'")
+      single(lx);
+    else if (c === '"') {
+      lx.i++;
+      const text = double(lx);
+      if (math)
+        odd ||= lx.i > src.length || /[()[\]']/.test(text.value);
+    } else if (c === "$" && next === "'" && !plain && !math)
+      ansi(lx);
+    else if (c === "$" && next === '"' && !plain)
+      lx.i++;
+    else if (c === "$")
+      dollar(lx, plain);
+    else if (c === "`")
+      backtick(lx);
+    else if (!plain && !math && next === "(" && (c === "<" || c === ">" || c === "=" && starts)) {
+      const from = lx.i;
+      procSub(lx);
+      if (kind === "brace" && /[#}]|<</.test(src.slice(from, lx.i)))
+        differs(lx);
+    } else if (kind === "array" && c === "=" && src.startsWith("=(", lx.i + 1)) {
+      lx.i++;
+      procSub(lx);
+    } else if (kind === "array" && c === "#" && depth === 1 && starts) {
+      odd = true;
+      lx.i = lineEnd(lx, lx.i);
+    } else {
+      lx.i++;
+      if (c === open && !(kind === "brace" && plain && depth > 0))
+        depth++;
+      else if (c === close && (--depth === 0 || kind === "brace")) {
+        if (depth > 0)
+          braceAfter(lx, depth);
+        if (given !== -1 && given < lx.i && src.slice(given, lx.i - 1).trim() !== "")
+          differs(lx);
+        if (given >= lx.i)
+          lx.anew = given;
+        return odd || uneven !== 0;
+      }
+      if (math && c === (kind === "math" ? "[" : "("))
+        uneven++;
+      else if (math && c === (kind === "math" ? "]" : ")"))
+        uneven--;
+      if (kind === "group" && (c === ";" || c === "&"))
+        odd = true;
+      if (kind === "array" && (depth > 1 || /[;&|<>]/.test(c)))
+        giveUp();
+      fresh = BREAK.has(c) && c !== ")";
+    }
+  }
+  unclosed(lx);
+  return odd;
+}
+function braceAfter(lx, open) {
+  const { i: from, src } = lx;
+  let depth = open;
+  for (let i = from;i < src.length && depth > 0; i++) {
+    tick2();
+    const c = src[i];
+    if (c === "{")
+      depth++;
+    else if (c === "}")
+      depth--;
+    else if (/['"\\#`()<$]/.test(c)) {
+      if (src.includes("}", i))
+        differs(lx);
+      return;
+    }
+  }
+}
+function attempt(lx, kind, at, plain = false) {
+  const key = `${kind} ${plain} ${lx.src.length} ${at}`;
+  let end = lx.ends.get(key);
+  if (end === undefined) {
+    const sub = { ...aside(lx), i: at, loose: false };
+    try {
+      const odd = value(sub, kind, plain);
+      end = odd ? -sub.i : sub.i;
+    } catch (error) {
+      if (!(error instanceof RangeError) || error.message !== OPEN)
+        throw error;
+      end = 0;
+    }
+    lx.ends.set(key, end);
+  }
+  return end === 0 ? undefined : { end: Math.abs(end), odd: end < 0 };
+}
+function groupEnd(lx) {
+  return attempt(lx, "group", lx.i)?.end ?? 0;
+}
+function mathEnd(lx, plain = false) {
+  const { src, i: at } = lx;
+  const old = src[at] === "[";
+  const tried = attempt(lx, old ? "old" : "math", old ? at : at + 1, plain);
+  const closed = tried !== undefined && (old || src[tried.end] === ")");
+  if (tried ? tried.odd && (closed || closes(src, at, true) || closes(src, at, false)) : closes(src, at, false))
+    differs(lx);
+  return closed ? tried.end + (old ? 0 : 1) : 0;
+}
+function closes(src, at, quotes) {
+  const old = src[at] === "[";
+  const end = paired(src, old ? at : at + 1, quotes);
+  return end > 0 && (old || src[end] === ")");
+}
+function paired(src, at, quotes) {
+  const [open, close] = src[at] === "[" ? "[]" : "()";
+  let depth = 0;
+  for (let i = at;i < src.length; i++) {
+    tick2();
+    const c = src[i];
+    if (c === "\\")
+      i++;
+    else if (quotes && (c === "'" || c === '"')) {
+      i = src.indexOf(c, i + 1);
+      if (i === -1)
+        return 0;
+    } else if (c === open)
+      depth++;
+    else if (c === close && --depth === 0)
+      return i + 1;
+  }
+  return 0;
+}
 function inner(lx, src) {
-  const sub = { ...lx, i: 0, src };
+  const sub = { ...lx, ends: new Map, i: 0, src };
   while (sub.i < src.length) {
     tick2();
     const from = sub.i;
-    if ((src[sub.i] === "<" || src[sub.i] === ">" || src[sub.i] === "=") && src[sub.i + 1] === "(")
+    if (/[<>=]/.test(src[sub.i]) && src[sub.i + 1] === "(")
       procSub(sub);
     else
       word(sub);
@@ -9089,6 +9615,20 @@ function balanced(src, from, open, close, plain = false, doubles = false) {
   }
   return src.length;
 }
+function arithmetic(lx, plain = false) {
+  const end = mathEnd(lx, plain);
+  if (end === 0)
+    return false;
+  if (lx.src[lx.i] === "(")
+    lx.i++;
+  const old = lx.src[lx.i] === "[";
+  value(lx, old ? "old" : "math", plain);
+  if (!old)
+    lx.i++;
+  if (lx.i !== end)
+    differs(lx);
+  return true;
+}
 function backtick(lx) {
   const { src } = lx;
   let i = lx.i + 1;
@@ -9100,8 +9640,10 @@ function backtick(lx) {
     } else
       inner += src[i++];
   }
+  if (i >= src.length)
+    unclosed(lx);
   lx.i = i + 1;
-  list({ ...lx, i: 0, src: inner }, lx.scopes.push(lx.scope) - 1, false);
+  whole({ ...lx, ends: new Map, i: 0, src: inner }, false);
   return unknown2("a command substitution");
 }
 var echoes = false;
@@ -9545,13 +10087,16 @@ async function run2(lexed, env, visit, builtins = false) {
     throw deep;
   }
   running++;
+  const reading = readingOf.getStore() ?? {};
+  const flat = lexed.flat ? 1 : 0;
+  reading.flat = (reading.flat ?? 0) + flat;
   try {
-    const read = () => runAll(lexed, env, visit, builtins);
-    return await (readingOf.getStore() ? read() : withReading({}, read));
+    return await withReading(reading, () => runAll(lexed, env, visit, builtins));
   } catch (error) {
     noteUnread(causeOf(error));
     throw error;
   } finally {
+    reading.flat -= flat;
     running--;
   }
 }
@@ -11583,7 +12128,7 @@ var EVALUATES = [
   /\$\{[#!]?\w+:(?![-+=?:])[^}]*[A-Za-z_]/,
   /@P\}/
 ];
-var SUBSCRIPT = /\w\[(?!(?:[@*]|[-\d:,\s]*)\]|\^)/;
+var SUBSCRIPT2 = /\w\[(?!(?:[@*]|[-\d:,\s]*)\]|\^)/;
 var INDIRECTS = /\$\{!(?!\}|[A-Za-z_]\w*(?:[*@]|\[[*@]\])\})/;
 var QUALIFIER = /[^\s(|&;<>$=]\((?:#q)?[^()\s|]*?(?:e(?:\[[^]*?\]|\{[^]*?\}|<[^]*?>|([^\s[{<])[^]*?\1)|\+\w+)[^()\s]*\)(?=$|[\s;&|)<>`}])/;
 function singleQuotesOut(command) {
@@ -11744,7 +12289,7 @@ function namings2(command) {
   const add = (key) => counts.set(key, (counts.get(key) ?? 0) + 1);
   const text = quotedBodiesOut(command);
   const singleQuotedOut = singleQuotesOut(text);
-  let blind = EVALUATES.some((evaluates) => evaluates.test(text)) || SUBSCRIPT.test(singleQuotedOut) || SUBSCRIPT.test(unquoted(singleQuotedOut)) || QUALIFIER.test(singleQuotedOut) || INDIRECTS.test(text);
+  let blind = EVALUATES.some((evaluates) => evaluates.test(text)) || SUBSCRIPT2.test(singleQuotedOut) || SUBSCRIPT2.test(unquoted(singleQuotedOut)) || QUALIFIER.test(singleQuotedOut) || INDIRECTS.test(text);
   for (const [, flags, closed] of text.matchAll(/\$\{\(([^)]*)(\)?)/g))
     if (!closed || !/^[\w@~^=!*-]*$/.test(flags) || /[eP]/.test(flags))
       blind = true;

@@ -1949,6 +1949,16 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     expect(existsSync(clone)).toBe(false)
   })
 
+  test("a command the reader cannot end names no folder, and the rest of the transcript still counts", async () => {
+    const { clone, main, projects, target } = cloned()
+    const input = { command: "git worktree add $(echo" }
+    appendFileSync(
+      join(projects, "-scratch", "sess-1.jsonl"),
+      `${JSON.stringify({ message: { content: [{ id: "t1", input, name: "Bash", type: "tool_use" }] }, type: "assistant" })}\n`,
+    )
+    expect(await worktreesOf(target, projects, main)).toEqual([clone])
+  })
+
   test("a tester whose row names PR n has its test-<n> and test-<n>-before clones found, and never the reviewer's review-<n>", async () => {
     const { clone, main, projects, rest, target } = cloned(["review-7", "test-7", "test-7-before"])
     const tester: Target = { ...target, kind: "tester", name: "k3m9px-tester" }

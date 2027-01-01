@@ -458,7 +458,8 @@ async function madeBy(
     }
     for (const call of calls) {
       makes.push(call.command)
-      ;(failed.has(call.id) ? tried : made).push(...(await gitMade(call.command, call.cwd)))
+      const dirs = await gitMade(call.command, call.cwd).catch(() => [])
+      ;(failed.has(call.id) ? tried : made).push(...dirs)
     }
   }
   const standing = (dirs: string[]) =>

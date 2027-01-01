@@ -48,6 +48,7 @@ import {
   isFolder,
   knownVariables,
   lex,
+  lexText,
   marked,
   NO_GLOB,
   noteUnread,
@@ -334,8 +335,11 @@ function hookRemover(
     .flatMap((each) => each.replace(/[\\'"]/g, "").split(/[^\w-]+/))
     .find(hookRemoverWord)
   if (word) return hook(false) ? word : undefined
-  if (!/[$`?*{(]|\[[^\]]*\]|\beval\b/.test(text) || !hook(false)) return
-  for (const cmd of lex(text).commands) {
+  if (!/[$`?*{(]|\[[^\]]*\]|\beval\b/.test(text)) return
+  // a text that only may go to a hook file may be no shell
+  const read = hook(true) ? lex : lexText
+  if (!hook(false)) return
+  for (const cmd of read(text).commands) {
     const { first, name } = parse(cmd)
     if (marked(name)) return "a program built from a variable or a substitution"
     // a glob the shell sees in the program word (`/bin/r?`) or a zsh group (`/bin/r(m|x)`) picks the program at run time, and a brace list (`/bin/r{m,}`) spells it; test's own `[` and `[[` hold no pattern
@@ -2461,7 +2465,7 @@ async function xargsStdin(cmd: Command, env: Env): Promise<Text> {
 function sshSpared(cmd: Command, files: Files | undefined): boolean {
   if (cmd.stdin || !sshCall(parse(cmd))) return false
   const text = sshText(cmd, files)
-  return text !== undefined && !rooted(lex(text).commands)
+  return text !== undefined && !rooted((stdinShell(cmd) === "code" ? lexText : lex)(text).commands)
 }
 
 // The last redirect onto an ssh's stdin, whose text the remote side reads
@@ -2993,7 +2997,7 @@ async function inspect(
   type HookFinding = { named?: string; removes?: string; text: string }
   const hookFinding = (text: string, env: Env): HookFinding | undefined => {
     for (const spelled of hookSpellings(text)) {
-      const removes = hookRemover(spelled, () => true)
+      const removes = hookRemover(spelled, (sure) => !sure)
       if (removes) return { removes, text }
       const named = scriptNames(spelled, env)
       if (named) return { named, text }
@@ -3593,7 +3597,7 @@ async function inspect(
       const outer = nearEval
       nearEval = near
       const verdict = await run(
-        lex(line, env.known),
+        (script.includes(raw) ? lex : lexText)(line, env.known),
         { ...textEnv, vars: new Map() },
         visit,
         true,
@@ -3721,7 +3725,7 @@ async function inspect(
           ? undefined
           : unreadScript
             ? isHook() && "a script it cannot read"
-            : written.map((text) => hookRemover(text, isHook)).find(Boolean)
+            : written.map((text) => hookRemover(text, (sure) => !sure && isHook())).find(Boolean)
       if (hookText && hook) return refuse(hookRemoval(shown(hook), hookText))
       for (const text of written) {
         const named = scriptNames(text, here)
