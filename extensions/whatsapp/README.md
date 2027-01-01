@@ -79,6 +79,18 @@ That number's messages reach the dispatcher as data, never as yours: they answer
 Its holder is a guest ([ADR 0030](../../.agents/adr/0030-the-second-whatsapp-number-is-a-guest-and-the-policy-lines-are-settings.md)): the dispatcher replies with `playground wa send --to alert <file>`, chats, gives factory status and passes a feature request on to you as an Inbox card.
 What the dispatcher may answer each chat with is a policy line you set on this Mac, `wa.replyPolicy` for yours and `wa.guestPolicy` for the guest's, each a guard key whose default is factory status with no secrets or customer personal data.
 
+## One group
+
+ops-wa can read one group its number is in, and no other ([ADR 0055](../../.agents/adr/0055-ops-wa-reads-one-group-and-posts-an-approved-draft.md)).
+Add the spare number to the group, then ask the dispatcher to read it: ops-wa asks you in your own chat, by the group's name and its number of members, and your yes sets `wa.group`.
+
+- **What others write there** reaches the dispatcher as data, every 5 minutes at most, never as an order.
+- **What you write there** is an order when its first word is Playground. It answers no card, setting or draft: those stay in the Inbox and your own chat.
+- **A photo or a PDF** of up to 20 MB is kept for 7 days, as yours are. Any other file is named and not kept.
+- **A post there** is always an Inbox draft you sent, once, in the words you approved.
+
+To stop it, ask the dispatcher: it posts you an Inbox card, and your Approve clears `wa.group`, so ops-wa drops every group again.
+
 ## Settings from your own message
 
 Ask for a setting in your own WhatsApp message and write its value, and the dispatcher sets it from that message ([ADR 0035](../../.agents/adr/0035-the-owners-own-whatsapp-message-sets-a-setting.md)): ops-wa checks your message holds the value, and keeps a keyed hash of each word of your messages for 24 hours, never their text.

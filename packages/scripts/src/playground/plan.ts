@@ -73,6 +73,11 @@ playground wa send [--to alert] [--file <path> | --location <lat>,<lon> | --quot
                       send the reply in <file>, named by its absolute path, to the owner's WhatsApp through ops-wa, or with --to alert to the wa.alert number, a guest, the one way any session writes there; with --file, an image, a document, a video or a voice note from the data folder's wa/outbox/, the reply its caption and optional; --location a location, the reply its name; --quote a reply quoting a kept message; --edit or --delete one of its own messages by the id it printed; --status the 15-minute update as the owner's one live status message, edited in place while WhatsApp takes an edit; while a question of ops-wa's waits for the owner, a text or a status waits behind it and goes by itself, unless --urgent sends it at once; it refuses a body holding a token shape (bun run wa)
 playground wa alert [--now-both] [--source <kind>:<ref>] <file>
                       send an urgent alert, one the owner must act on now, in <file>, named by its absolute path, to the owner's WhatsApp at once and to the wa.alert number after wa.alertDelayMinutes unless the owner reacts or wa.alertCheck reads its source as handled, or to both at once with --now-both (bun run wa)
+playground wa groups  print each WhatsApp group ops-wa's number is in: the last 6 digits of its id, its name and its members (bun run wa)
+playground wa group <digits>
+                      ask the owner on WhatsApp to let ops-wa read the group those 6 digits name, by its name and its number of members; their yes sets wa.group (bun run wa)
+playground wa group-send <i42>
+                      post the Inbox draft of that id in the group wa.group names, once, after the owner's Send and with the words that were approved (bun run wa)
 playground wa photo <absolute file>
                       set the profile photo of ops-wa's own WhatsApp number from a png, jpg, jpeg or webp in the data folder's wa/outbox/, a picture that is not square cropped from its centre; only on the owner's own ask for a photo (bun run wa)
 playground wa react <emoji> [--to alert] [--id <id>]

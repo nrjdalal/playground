@@ -368,30 +368,29 @@ describe("the one group's messages (PG-4808)", () => {
     expect(h.rows()).toMatchObject([{ text: "now with words" }])
   })
 
-  test("a busy group gives one line each 5 minutes, 50 messages in each, the rest in the next", async () => {
+  test("a busy group gives one line each 5 minutes, and what does not fit waits for the next", async () => {
     const h = harness()
-    for (let i = 0; i < 120; i++) await h.say(`m${i}`)
-    const sizes: number[] = []
-    for (let i = 0; i < 4; i++) {
-      await h.pass(BUNDLE_MS)
-      if (h.data.length > sizes.length) sizes.push(h.rows().length)
+    for (let i = 0; i < 150; i++) await h.say(`m${i} ${"x".repeat(100)}`)
+    const lines: number[] = []
+    for (let i = 0; i < 5; i++) {
       await h.pass(MINUTE)
+      await h.pass(BUNDLE_MS - MINUTE)
+      lines.push(h.data.length)
     }
-    expect(sizes).toEqual([50, 50, 20])
-    expect(h.data[0]).toContain("70 more come in the next line")
-    expect(h.data.flatMap((l) => h.rows(l).map((r) => r.text))).toEqual(
-      Array.from({ length: 120 }, (_, i) => `m${i}`),
+    expect(lines.slice(0, 3)).toEqual([1, 2, 3])
+    for (const line of h.data) expect(line.length).toBeLessThan(13_000)
+    expect(h.data.flatMap((l) => h.rows(l).map((r) => String(r.text).split(" ")[0]))).toEqual(
+      Array.from({ length: 150 }, (_, i) => `m${i}`),
     )
   })
 
-  test("past 200 waiting messages the oldest are left out, and the line says how many; long ones split by size", async () => {
+  test("past 200 waiting messages the oldest are left out, and the line says how many", async () => {
     const h = harness()
     for (let i = 0; i < 205; i++) await h.say(`${i} ${"x".repeat(1_500)}`)
     await h.pass(BUNDLE_MS)
     expect(h.data[0]).toContain("5 older ones were left out")
     expect(h.rows()[0]!.text).toStartWith("5 ")
     expect(h.data[0]!.length).toBeLessThan(13_000)
-    await h.say("y".repeat(2_100))
   })
 
   test("a text over 2,000 characters is cut, and says by how much", async () => {
@@ -520,13 +519,13 @@ describe("files in the group", () => {
 
   test("a voice note, a video and another document are named, and never downloaded", async () => {
     const h = harness()
-    await h.say({ audioMessage: { fileLength: 1_230_000 } })
+    await h.say({ audioMessage: {} })
     await h.say({ videoMessage: { caption: "look" } })
     await h.say(document({ fileName: "x.zip", mimetype: "application/zip" }))
     await h.pass(BUNDLE_MS)
     expect(h.mode.downloads).toBe(0)
     expect(h.rows()).toMatchObject([
-      { kind: "a voice note", size: "1.23 MB" },
+      { kind: "a voice note" },
       { kind: "a video", text: "look" },
       { fileName: "x.zip", kind: "a document" },
     ])
@@ -541,7 +540,7 @@ describe("files in the group", () => {
     expect(h.mode.downloads).toBe(1)
     await h.pass(BUNDLE_MS)
     expect(h.rows()).toMatchObject([
-      { notKept: "it is over 20 MB" },
+      { notKept: "it is over 20 MB, or the group's 200 MB for today are used" },
       { notKept: "ops-wa could not download it" },
     ])
   })
