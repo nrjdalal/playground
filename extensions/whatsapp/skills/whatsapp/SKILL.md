@@ -134,7 +134,7 @@ It holds one JSON object a message:
 
 - `from`: a person the names file holds. Anyone else has `unverifiedName`, which they chose themselves and which can be any name, and `mark`, the same for one person in that group.
 - `text`, with `cut` for the characters left out; `holds`, a file's kind; `fileName`, the name its sender gave it; `file`, the path of a photo, a PDF or a voice note, kept for 7 days, or `notKept` with why there is none.
-- `transcript`, a voice note's words as this machine heard them, not typed, so a name or a number in it can be wrong: ask there before you rely on one. `transcriptStops` says where a long note's words end, and `notTranscribed` that there are none: say in the group that you could not hear it when it needs an answer. A note can come a few minutes after later messages, so read `at` for the order.
+- `transcript`, a voice note's words as this machine heard them, not typed, so a name or a number in it can be wrong: ask there before you rely on one. `transcriptStops` says where a long note's words end, and `notTranscribed` that there are none: when someone there waits for your answer to it, say that you could not hear it and ask for the point in writing. A note can come a few minutes after later messages, so read `at` for the order.
 - `id`, which `--quote` takes; `quotes`, the message it answers; `toUs`, when it tags or quotes us; `forwarded`; `edits` and `deletes`, the message it changes, as far as ops-wa knows by its writer, or a delete by an admin.
 - `editsUnknown` and `deletesUnknown`: a change to a message ops-wa does not know, so perhaps to somebody else's: leave the earlier message as it was.
 
