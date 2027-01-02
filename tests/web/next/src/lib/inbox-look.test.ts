@@ -94,6 +94,8 @@ describe("a card's kept look", () => {
     saveFold(OTHER, "inbox", false)
     saveFold(ID, "done", false)
     expect(Object.keys(readLook().folds)).toEqual([ID, OTHER])
+    saveFold(ID, "inbox", true)
+    expect(Object.keys(readLook().folds)).toEqual([OTHER, ID])
   })
 
   test("stays in the tab when storage refuses the write or is blocked whole", () => {
