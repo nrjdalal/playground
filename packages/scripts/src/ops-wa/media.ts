@@ -52,7 +52,7 @@ export const sniff = (bytes: Uint8Array): string | undefined => {
 export const soundOf = (bytes: Uint8Array): string | undefined => {
   const all = Buffer.from(bytes)
   const head = all.subarray(0, 36).toString("latin1")
-  if (/^OggS[^]{24}(OpusHead|\x01vorbis)/.test(head)) return "audio/ogg"
+  if (/^OggS[^]{24}(OpusHead|[^]vorbis)/.test(head)) return "audio/ogg"
   if (head.slice(4, 8) === "ftyp" && !/hdlr[^]{8}vide/.test(all.toString("latin1")))
     return "audio/mp4"
   // an ID3 tag, or the first frame of MPEG layer III

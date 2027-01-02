@@ -1117,6 +1117,36 @@ describe("a voice note in a group read whole (PG-4851)", () => {
     expect(texts(h.rows())).toContain("before")
   })
 
+  test("a long one that quotes us counts once towards its bundle's size", async () => {
+    const h = withNotes()
+    await h.say("before")
+    await h.say(quoting)
+    h.notes[0]!.end(words("a".repeat(7_000)))
+    await h.settled()
+    expect(texts(h.rows())).toEqual(["before", undefined])
+  })
+
+  test("words that come while another message is fetched lose neither", async () => {
+    const h = withNotes()
+    await h.say(note)
+    h.state.bytes = PDF
+    const { download } = h.groupMedia
+    let fetched = () => {}
+    h.groupMedia.download = async (m, max) => {
+      await new Promise<void>((resolve) => (fetched = resolve))
+      return download(m, max)
+    }
+    const said = h.say(pdf())
+    await Bun.sleep(5)
+    h.notes[0]!.end(words("the red boat"))
+    await Bun.sleep(5)
+    fetched()
+    await said
+    await h.settled()
+    await h.pass(QUIET_MS)
+    expect(h.rows()).toMatchObject([{ transcript: "the red boat" }, { holds: "a document" }])
+  })
+
   test("past the hour's 20 messages to us, one that quotes us waits for its bundle", async () => {
     const h = withNotes()
     for (let i = 0; i < TAGS_HOUR; i++) await h.say(toUs("a tag"))
@@ -1155,6 +1185,7 @@ describe("a voice note in a group read whole (PG-4851)", () => {
     await h.pass(BUNDLE_MS)
     expect(h.data.join("\n")).not.toContain("too late")
     expect(h.data.join("\n").match(/"notTranscribed":true/g)).toHaveLength(3)
+    expect(h.logs).toEqual([])
   })
 
   test("with no words, or a run that fails, its line gives its path and says so, and the next is read", async () => {
@@ -1196,6 +1227,7 @@ describe("a voice note in a group read whole (PG-4851)", () => {
     await h.pass(QUIET_MS)
     expect(h.rows()).toMatchObject([{ deletes: id }])
     expect(h.data.join("\n") + h.files()).not.toContain("red boat")
+    expect(h.logs).toEqual([])
   })
 
   test.each<[string, (h: ReturnType<typeof harness>) => void]>([
