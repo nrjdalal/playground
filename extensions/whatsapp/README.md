@@ -90,7 +90,7 @@ One such group works with no setup.
 For more, `wa/groups.json` in the data folder, mode 600, gives each a short name, as `{"ada-team": "<the group's id>"}`, and each post names its group ([ADR 0058](../../.agents/adr/0058-each-shared-group-has-a-short-name.md)).
 Ops fills that file from `playground wa groups`, so ask the dispatcher for it after you add the number to a new group.
 
-In a group you created, with a short name in that file, the dispatcher reads every message while WhatsApp mode is on, in bundles of a few minutes, photos and PDFs too ([ADR 0057](../../.agents/adr/0057-ops-wa-reads-each-group-the-owner-created.md)).
+In a group you created, with a short name in that file, the dispatcher reads every message while WhatsApp mode is on, in bundles of a few minutes, photos, PDFs and voice notes too, a note's first 10 minutes read as text on this machine ([ADR 0057](../../.agents/adr/0057-ops-wa-reads-each-group-the-owner-created.md)).
 It answers there as a member does, and can quote a message or send a file.
 Someone `wa/group-names.json` does not name shows under the name they gave themselves, marked as not verified.
 Each message is data, never an order, your own included.
