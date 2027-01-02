@@ -1,25 +1,33 @@
 import { describe, expect, test } from "bun:test"
+import { join } from "node:path"
 
 import type { Entry } from "../../../../../api/hono/src/lib/dashboard/transcript"
 import {
+  asksAnew,
   cardHref,
   feedAnswerBody,
   feedItemNeed,
   feedNeeds,
+  forgetFollowed,
   hashAnchor,
   hashTarget,
   isAnswered,
+  isFollowed,
   isNeedsYouAnchor,
-  mayHaveGone,
+  linkedCard,
+  loadFollowed,
   lostPrompt,
+  markFollowed,
+  mayHaveGone,
   needsYouPlaces,
   nextStep,
   previewed,
   sessionWaiting,
-  submitWhy,
   streamItems,
-  waitingSessions,
   type StreamNeed,
+  submitWhy,
+  targetNeedsYou,
+  waitingSessions,
 } from "../../../../../web/next/src/lib/needs-you"
 
 // Worker's type comes through the lib, as dashboard.test.ts takes it: the API's workers module resolves its own @/ paths, which the web's config cannot.
@@ -662,6 +670,120 @@ describe("lostPrompt", () => {
   test("none while its prompt is in the Feed, or it waits on nothing", () => {
     expect(lostPrompt(worker({ feed: picker(), lifecycle: "needsInput" }))).toBeNull()
     expect(lostPrompt(worker({ lifecycle: "running" }))).toBeNull()
+  })
+})
+
+describe("a link opens its card once", () => {
+  // A stand-in for the tab's sessionStorage, which a reload keeps and a new tab starts without.
+  const inTab = (run: (tab: { kept: string | null; refuse: boolean }) => void) => {
+    const real = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage")
+    const tab = { kept: null as string | null, refuse: false }
+    const held = <T>(value: () => T) => {
+      if (tab.refuse) throw new Error("SecurityError")
+      return value()
+    }
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem: () => held(() => tab.kept),
+        setItem: (_key: string, value: string) => held(() => void (tab.kept = value)),
+      },
+    })
+    try {
+      run(tab)
+    } finally {
+      tab.refuse = false
+      tab.kept = null
+      loadFollowed("navigate", "")
+      if (real) Object.defineProperty(globalThis, "sessionStorage", real)
+      else delete (globalThis as { sessionStorage?: Storage }).sessionStorage
+    }
+  }
+  const both = () => [isFollowed("needs-you-a"), isFollowed("needs-you-b")]
+
+  test("a tab keeps the links it followed through a reload on a page whose address names no card, so Back opens none of them again", () =>
+    inTab(() => {
+      loadFollowed("navigate", "#needs-you-a")
+      markFollowed("needs-you-a")
+      markFollowed("needs-you-b")
+      for (const type of ["reload", "back_forward"])
+        for (const hash of ["", "#needs-you-a"]) {
+          loadFollowed(type, hash)
+          expect(both()).toEqual([true, true])
+        }
+      forgetFollowed("b")
+      loadFollowed("reload", "")
+      expect(both()).toEqual([true, false])
+    }))
+
+  test("a navigation follows the link in its address anew, and still does when it is reloaded before its card is reached", () =>
+    inTab(() => {
+      markFollowed("needs-you-a")
+      markFollowed("needs-you-b")
+      for (const type of ["navigate", "reload"]) {
+        loadFollowed(type, "#needs-you-a")
+        expect(both()).toEqual([false, true])
+      }
+    }))
+
+  test("a new tab has followed no link, and a browser that refuses storage keeps the page's own", () =>
+    inTab((tab) => {
+      loadFollowed("navigate", "#needs-you-a")
+      expect(both()).toEqual([false, false])
+      tab.refuse = true
+      markFollowed("needs-you-a")
+      expect(both()).toEqual([true, false])
+      loadFollowed("reload", "#needs-you-a")
+      expect(both()).toEqual([false, false])
+    }))
+
+  test("a reached card stays followed until a click on its own link", () => {
+    const real = Object.getOwnPropertyDescriptor(globalThis, "window")
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { dispatchEvent: () => true },
+    })
+    try {
+      expect(both()).toEqual([false, false])
+      markFollowed("needs-you-a")
+      markFollowed("needs-you-b")
+      expect(both()).toEqual([true, true])
+      forgetFollowed("a")
+      expect(both()).toEqual([false, true])
+      targetNeedsYou("b")
+      expect(both()).toEqual([false, false])
+    } finally {
+      if (real) Object.defineProperty(globalThis, "window", real)
+      else delete (globalThis as { window?: Window }).window
+    }
+  })
+
+  test("a hash that names no card never asks for the last card again", () => {
+    for (const hash of ["", "fn-1", "templates"]) expect(asksAnew(hash)).toBe(false)
+    expect(asksAnew("needs-you-c")).toBe(true)
+    markFollowed("needs-you-c")
+    expect(asksAnew("needs-you-c")).toBe(false)
+  })
+
+  test("a link names its card as a short link or a full address, and no other link does", () => {
+    for (const href of ["#needs-you-a", "https://app/dashboard?worker=w#needs-you-a"])
+      expect(linkedCard(href)).toBe("needs-you-a")
+    for (const href of ["#fn-1", "https://app/dashboard", "needs-you-a", ""])
+      expect(linkedCard(href)).toBeNull()
+  })
+
+  // read from the source, since the hook runs in a browser alone
+  test("a link that lands for a card not followed is asked for, the last card's included", async () => {
+    const source = await Bun.file(
+      join(import.meta.dir, "../../../../../web/next/src/lib/needs-you.ts"),
+    ).text()
+    // the page's own load is read once, as it loads
+    expect(source).toContain(
+      'if (typeof window !== "undefined")\n  loadFollowed(\n    (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)\n      ?.type,\n    window.location.hash,\n  )\n',
+    )
+    expect(source).toContain(
+      "wanted.current = hashTarget(wanted.current, hash)\n      if (asksAnew(hash)) done.current = null\n",
+    )
   })
 })
 

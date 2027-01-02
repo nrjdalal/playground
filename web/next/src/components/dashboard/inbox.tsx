@@ -226,6 +226,7 @@ import {
   schedulable,
   scheduleChoices,
   scheduleItem,
+  seenOrder,
   sendFailed,
   sendUnconfirmed,
   sendWhy,
@@ -245,8 +246,15 @@ import {
   waiting,
   withRanks,
 } from "@/lib/inbox"
+import { keptFold, readInboxStore, saveFold, saveSeen } from "@/lib/inbox-store"
 import { JOBS_QUERY_KEY } from "@/lib/jobs"
-import { needsYouAnchor, targetNeedsYou, useNeedsYouTarget } from "@/lib/needs-you"
+import {
+  isFollowed,
+  markFollowed,
+  needsYouAnchor,
+  targetNeedsYou,
+  useNeedsYouTarget,
+} from "@/lib/needs-you"
 import { insertPaste } from "@/lib/paste"
 import { OPEN_PREVIEW, takePreview } from "@/lib/previews"
 import { replyRoute, useTypedReply } from "@/lib/reply"
@@ -1367,8 +1375,11 @@ export function InboxCard({
     setDay(undefined)
     setTime(PICKED_TIME)
   }
-  // every card opens and folds by its chevron, a click on its band or on a folded one, or E; one that folds by default (all but one that needs an answer now) starts folded, and a reply's card opens to its answers and Later; his own fold collapses it to its band alone (foldOf)
-  const [toggled, setToggled] = useState<boolean | null>(defaultOpen ? true : null)
+  // every card opens and folds by its chevron, a click on its band or on a folded one, or E; one that folds by default (all but one that needs an answer now) starts folded, and a reply's card opens to its answers and Later; his own fold collapses it to its band alone (foldOf); his choice is kept in this browser, so a new mount gives it back
+  const [toggled, setToggled] = useState(() => defaultOpen || keptFold(item.id, shelf))
+  useEffect(() => {
+    if (toggled !== null) saveFold(item.id, shelf, toggled)
+  }, [item.id, shelf, toggled])
   const [unfolded, setUnfolded] = useState(false)
   if (unfold !== unfolded) {
     setUnfolded(unfold)
@@ -2680,6 +2691,11 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   const [bulkError, setBulkError] = useState<string | null>(null)
   // the ids in the order he sees them, set on the first read and when he takes what waits behind the pill
   const [order, setOrder] = useState<string[] | null>(null)
+  // what he had seen when the page opened, so what came since waits behind the pill after a reload too
+  const [seen] = useState(() => readInboxStore().seen)
+  useEffect(() => {
+    if (order) saveSeen(order)
+  }, [order])
   const items = data?.items ?? []
   // a card moves by a verb alone: an answer its poster carries out goes to In progress, one he or its poster planned to Planned, and one he dismissed or its poster closed to Done
   const { archived: setAside, done, planned, progress, shown } = inboxView(items)
@@ -2705,7 +2721,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     ["archived", archived],
     ["done", done],
   ] as const
-  const { held, kept, rows } = pinnedView(shown, order)
+  const { held, kept, rows } = pinnedView(shown, order ?? seenOrder(shown, seen))
   const pill = usePill(held.length)
   // the look before this one and the newest change as this one began: a card changed between the two reads Updated until he looks away and back, while one that changes as he looks shows in place
   const [look, setLook] = useState<{
@@ -2773,7 +2789,8 @@ export function Inbox({ viewing }: { viewing: boolean }) {
       active: tab === "preview" ? null : tab,
       held,
       shelves: [["inbox", rows], ...shelves],
-      unfolded,
+      // a link already followed brings its card into view as he left it
+      unfolded: source === "link" && isFollowed(anchor) ? anchor : unfolded,
     })
     if (step === "take") take()
     else if (step === "unfold") setUnfolded(anchor)
@@ -2784,6 +2801,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     if (row === null || row.offsetParent === null) return false
     void scrollToCard(row)
     setUnfolded(null)
+    markFollowed(anchor)
     return true
   })
   const reply = useTypedReply()
