@@ -3,6 +3,7 @@ import { join } from "node:path"
 
 import type { Entry } from "../../../../../api/hono/src/lib/dashboard/transcript"
 import {
+  asksAnew,
   cardHref,
   feedAnswerBody,
   feedItemNeed,
@@ -701,13 +702,20 @@ describe("a link opens its card once", () => {
     }
   })
 
+  test("a hash that names no card never asks for the last card again", () => {
+    for (const hash of ["", "fn-1", "templates"]) expect(asksAnew(hash)).toBe(false)
+    expect(asksAnew("needs-you-c")).toBe(true)
+    markFollowed("needs-you-c")
+    expect(asksAnew("needs-you-c")).toBe(false)
+  })
+
   // read from the source, since the hook runs in a browser alone
   test("a link that lands for a card not followed is asked for, the last card's included", async () => {
     const source = await Bun.file(
       join(import.meta.dir, "../../../../../web/next/src/lib/needs-you.ts"),
     ).text()
     expect(source).toContain(
-      "wanted.current = hashTarget(wanted.current, hash)\n      if (!isFollowed(hash)) done.current = null\n",
+      "wanted.current = hashTarget(wanted.current, hash)\n      if (asksAnew(hash)) done.current = null\n",
     )
   })
 })

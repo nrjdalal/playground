@@ -459,6 +459,8 @@ const followed = new Set(
       ),
 )
 export const isFollowed = (anchor: string): boolean => followed.has(anchor)
+// Whether a hash that lands asks for its card anew: one that names no card, or a card already followed, asks for nothing.
+export const asksAnew = (hash: string): boolean => isNeedsYouAnchor(hash) && !isFollowed(hash)
 export const markFollowed = (anchor: string): void => void followed.add(anchor)
 // A click on a card's link follows it anew.
 export const forgetFollowed = (id: string): void => void followed.delete(needsYouAnchor(id))
@@ -498,7 +500,7 @@ export function useNeedsYouTarget(
     if (hash !== seen.current) {
       seen.current = hash
       wanted.current = hashTarget(wanted.current, hash)
-      if (!isFollowed(hash)) done.current = null
+      if (asksAnew(hash)) done.current = null
     }
     const target = wanted.current
     if (!ready || !target || done.current === target.anchor) return
