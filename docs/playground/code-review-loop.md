@@ -126,6 +126,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
   It names that canary from the merge commit itself, since a fetch after the merge would name one the run never merged.
 - A dependency-bump PR whose advisory is answered as exactly pinned is scored only after the audit skill's rung 2 read of each parent's newest in-range version, since a parent's range often already carries the fix.
 - A stacked child is scored on its own lines, read from its parent's branch, and a child that fails playbook's stack test is a blocking finding.
+- An app's copy of a change reviewed in the starter is read by playbook's `DISPATCH.md`, A copy of a reviewed change, in place of a read of the whole diff.
 - The touched tests run in one form, `bun --cwd=<clone> run test:file <files>` through run-slot with no `NODE_ENV`, which reads the same on the runner box as on the Mac.
   `test:file` builds every shared package whose `dist` is missing or older than its `src`, beside the unbuilt packages the files import, before it runs, so a fresh clone runs it directly.
   It also runs each listed `tests/**/test_*.py` through the same `uv run` step `bun run test:skills` uses, after bun's pass, and stops naming any path it can't run.

@@ -6,4 +6,5 @@ GitHub runs them on every push to a pull request into `canary`, so a verdict nee
 A merge of `canary` makes a new head, which needs its own green checks and a 5/5, and a new tester's or new-user gate's PASS where its diff calls for one.
 A red that `canary` caused clears with a fresh merge of `canary` once its fix lands, since a rerun replays the old merge commit.
 Done when the head you merge holds the 5/5, each check it carries green and each PASS its diff calls for: the tester's on `web/next/`, the new-user gate's on an installer or first-run diff.
+A copy in an app's repo that needs no reviewer (playbook's DISPATCH.md, A copy of a reviewed change) stands on the reviewed pull request's 5/5 and its own green checks; `factory.repo` and every other pull request keep the whole gate.
 Each gate and its reading are in `packages/scripts/src/pr-merge/README.md`.

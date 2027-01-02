@@ -66,6 +66,7 @@ As it routes an ask, the dispatcher routes it to a thread of its own, so the Das
 and an ask with no marker gets a thread through `playground thread` (each Inbox item about it goes to the same one).
 Before a fix gets a plan row or a worker, the manager greps the open PRs' diffs for the bug's file and function, and hands the fix to the PR that already holds it or drops it, so two PRs never fix one thing in parallel.
 Work goes out in bundles: the Planner groups the issues that touch one surface, such as the sidebar or the chat, into one bundle, and a bundle is one worker, one PR, one review loop and one tester pass per head, its tester driving only the pages and files the bundle touches.
+How a change reviewed in the starter goes on to an app built on it is in `DISPATCH.md`, A copy of a reviewed change.
 Two pieces of work that depend on each other in meaning stack only for no line overlap: the test is a merge-tree of the two heads against the parent's merge base with canary, and the child holds behind its parent until the parent merges.
 pr:merge and merge-on-ready hold it there: they refuse a child whose `Stacked on #N` line names an unmerged parent (the `parent` gate in [pr-merge's README](../../packages/scripts/src/pr-merge/README.md)).
 A stacked child merges its parent's branch in once, when the parent scores 5/5 or merges, taking the parent's final head, the head the parent merges at (DISPATCH.md's bundles), since every merge is a head its reviewer scores again.
