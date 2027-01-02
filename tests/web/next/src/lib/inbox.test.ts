@@ -64,6 +64,7 @@ import {
   reopenKey,
   schedulable,
   scheduleChoices,
+  seenOrder,
   sendFailed,
   sendUnconfirmed,
   sendWhy,
@@ -1509,6 +1510,15 @@ describe("the order the owner sees: an update keeps its place and shows a new-up
     const view = pinnedView([d, a, c, b], ["id-1", "id-2"])
     expect(refs(view.rows)).toEqual([1, 2])
     expect(refs(view.held)).toEqual([4, 3])
+  })
+
+  test("after a reload the seen cards lead in the API's fresh order and the rest wait, and a first visit shows every card", () => {
+    const view = pinnedView([d, b, a], seenOrder([d, b, a], ["id-1", "id-9", "id-2"]))
+    expect(refs(view.rows)).toEqual([2, 1])
+    expect(refs(view.held)).toEqual([4])
+    expect(seenOrder([d, b, a], null)).toBe(null)
+    // nothing seen is left in view, so what arrived shows at once
+    expect(refs(pinnedView([d], seenOrder([d], ["id-1"])).rows)).toEqual([4])
   })
 
   test("an item that left the list drops out and the rest keep their order", () => {

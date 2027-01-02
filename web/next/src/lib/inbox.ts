@@ -638,6 +638,10 @@ export function pinnedView(
   return { held: waiting, kept: base.map((item) => item.id), rows: orderInboxItems(base) }
 }
 
+// Pure: the list's first order after a reload: the cards he has seen, in the API's fresh order, so the rest wait behind the pill; null, which shows every card, on a browser's first visit.
+export const seenOrder = (shown: InboxItem[], seen: readonly string[] | null): string[] | null =>
+  seen && shown.map((item) => item.id).filter((id) => seen.includes(id))
+
 export const newLabel = (count: number): string => `${count} new update${count === 1 ? "" : "s"}`
 
 // Pure: the card a take hands focus to, the first it put on top, but only while the pill he took holds focus, since the pill leaves and focus would drop to the page; a take by a link, or one whose pill lost focus, moves no focus.

@@ -18,6 +18,7 @@ import {
   type Shelf,
   targetStep,
 } from "../../../../../../web/next/src/lib/inbox"
+import { LOOK_KEY } from "../../../../../../web/next/src/lib/inbox-look"
 import { needsYouAnchor } from "../../../../../../web/next/src/lib/needs-you"
 
 // What the Inbox draws beside every page, and when: a card on a shelf nobody has opened is not drawn, and one an update did not change is not drawn again (PG-4734).
@@ -259,5 +260,67 @@ describe("what was typed or picked on a card", () => {
       saveDraft(cardDraftKey(id), { attachments: [], text: "" })
       savePicks(id, EMPTY_PICKS)
     }
+  })
+})
+
+// Each draw of the pane is a new mount, as a reload, a shelf move or a turn of the phone gives.
+describe("how the owner left the Inbox", () => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
+  let raw: string | null = null
+  const left = (folds: object, seen: string[] | null = null) =>
+    void (raw = JSON.stringify({ folds, seen }))
+  beforeAll(() =>
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: { getItem: (key: string) => (key === LOOK_KEY ? raw : null) } as Storage,
+    }),
+  )
+  afterAll(() => {
+    raw = null
+    pane([])
+    if (real) Object.defineProperty(globalThis, "localStorage", real)
+    else delete (globalThis as { localStorage?: Storage }).localStorage
+  })
+  const chevrons = (html: string) =>
+    [...html.matchAll(/aria-label="(Collapse|Expand)"/g)].map(([, label]) => label)
+
+  test("a collapsed card is its band alone on a new mount, through an edit by its poster too", () => {
+    left({ [open.id]: false })
+    const edited = card(1, { title: "Fake card 1, edited", updatedAt: "2026-10-12T10:15:00.000Z" })
+    for (const item of [open, edited]) {
+      const html = pane([item])
+      expect(chevrons(html)).toEqual(["Expand"])
+      expect(html).toContain("#i1")
+      expect(html).not.toContain("Fake card 1")
+    }
+  })
+
+  test("an opened card is open on a new mount, on the shelf it was opened on alone", () => {
+    const read = update(4, { readAt: "2026-12-30T10:05:00.000Z" })
+    left({})
+    expect(chevrons(pane([read]))).toEqual(["Expand"])
+    left({ [read.id]: "inbox" })
+    expect(chevrons(pane([read]))).toEqual(["Collapse"])
+    left({ [read.id]: "done" })
+    expect(chevrons(pane([read]))).toEqual(["Expand"])
+  })
+
+  test("a card that came while the page was closed waits behind the button, and a first visit shows every card", () => {
+    left({}, [open.id])
+    const html = pane([card(6), open])
+    expect(html).toContain("1 new update")
+    expect(html).toContain("Fake card 1")
+    expect(html).not.toContain("Fake card 6")
+    left({})
+    expect(pane([card(6), open])).toContain("Fake card 6")
+  })
+
+  // read from the source, since a page drawn once to words runs no effect
+  test("every way to open or collapse a card is kept, and so is each list he has seen", async () => {
+    const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
+    expect(source).toContain("if (toggled !== null) saveFold(item.id, shelf, toggled)\n")
+    expect(source).toContain("if (order) saveSeen(order)\n")
+    // what he takes from behind the button counts over what he had seen
+    expect(source).toContain("pinnedView(shown, order ?? seenOrder(shown, seen))\n")
   })
 })
