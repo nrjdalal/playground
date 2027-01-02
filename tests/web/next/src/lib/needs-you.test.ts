@@ -15,6 +15,7 @@ import {
   isAnswered,
   isFollowed,
   isNeedsYouAnchor,
+  linkedCard,
   lostPrompt,
   markFollowed,
   mayHaveGone,
@@ -709,11 +710,20 @@ describe("a link opens its card once", () => {
     expect(asksAnew("needs-you-c")).toBe(false)
   })
 
+  test("a link names its card as a short link or a full address, and no other link does", () => {
+    for (const href of ["#needs-you-a", "https://app/dashboard?worker=w#needs-you-a"])
+      expect(linkedCard(href)).toBe("needs-you-a")
+    for (const href of ["#fn-1", "https://app/dashboard", "needs-you-a", ""])
+      expect(linkedCard(href)).toBeNull()
+  })
+
   // read from the source, since the hook runs in a browser alone
   test("a link that lands for a card not followed is asked for, the last card's included", async () => {
     const source = await Bun.file(
       join(import.meta.dir, "../../../../../web/next/src/lib/needs-you.ts"),
     ).text()
+    // the page's own load is read once, as its list of links already followed
+    expect(source).toContain("          ?.type,\n        window.location.hash,\n      ),\n)\n")
     expect(source).toContain(
       "wanted.current = hashTarget(wanted.current, hash)\n      if (asksAnew(hash)) done.current = null\n",
     )

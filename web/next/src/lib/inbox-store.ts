@@ -49,7 +49,7 @@ const save = (store: InboxStore) => {
   } catch {}
 }
 
-// A card's kept look on its shelf, as its toggle holds it: collapsed on every shelf, opened on the one he opened it on alone, null for its default.
+// A card's kept fold on its shelf, as its toggle holds it: collapsed on every shelf, opened on the one he opened it on alone, null for its default.
 export const keptFold = (id: string, shelf: Shelf): boolean | null => {
   const fold = readInboxStore().folds[id]
   return fold === false ? false : fold === shelf ? true : null

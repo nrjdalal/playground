@@ -40,14 +40,14 @@ afterEach(() => {
 })
 
 describe("parseInboxStore", () => {
-  test("reads the kept looks and the seen cards back", () => {
-    const look = { folds: { [ID]: false, [OTHER]: "inbox" }, seen: [ID] }
-    expect(parseInboxStore(JSON.stringify(look))).toEqual(
-      look as ReturnType<typeof parseInboxStore>,
+  test("reads the kept folds and the seen cards back", () => {
+    const kept = { folds: { [ID]: false, [OTHER]: "inbox" }, seen: [ID] }
+    expect(parseInboxStore(JSON.stringify(kept))).toEqual(
+      kept as ReturnType<typeof parseInboxStore>,
     )
   })
 
-  test("a missing, broken or foreign value reads as nothing kept and no look yet", () => {
+  test("a missing, broken or foreign value reads as nothing kept and no visit yet", () => {
     for (const raw of [null, "{", "[1]", "7", "null", "{}", '{"folds":7,"seen":"x"}'])
       expect(parseInboxStore(raw)).toEqual({ folds: {}, seen: null })
   })
@@ -58,7 +58,7 @@ describe("parseInboxStore", () => {
   })
 })
 
-describe("a card's kept look", () => {
+describe("a card's kept fold", () => {
   test("collapsed holds on every shelf, and opened on the shelf it was opened on alone", () => {
     expect(keptFold(ID, "inbox")).toBe(null)
     saveFold(ID, "inbox", false)
@@ -98,7 +98,7 @@ describe("a card's kept look", () => {
     expect(keptFold(ID, "inbox")).toBe(false)
   })
 
-  test("a mount that gives a card back its look writes nothing, so it does not count as a change", () => {
+  test("a mount that gives a card back its fold writes nothing, so it does not count as a change", () => {
     saveFold(ID, "inbox", false)
     saveFold(OTHER, "inbox", false)
     saveFold(ID, "done", false)

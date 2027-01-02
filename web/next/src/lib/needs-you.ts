@@ -438,6 +438,12 @@ const TARGET_EVENT = "needs-you:target"
 // Pure: whether an anchor names a card rather than a chat message.
 export const isNeedsYouAnchor = (anchor: string): boolean => anchor.startsWith(needsYouAnchor(""))
 
+// Pure: the card a link of this app names, by its hash, as a short link (#needs-you-<id>) or a full address; null for none.
+export const linkedCard = (href: string): string | null => {
+  const anchor = hashAnchor(href.slice(href.indexOf("#") + 1))
+  return href.includes("#") && isNeedsYouAnchor(anchor) ? anchor : null
+}
+
 // A sidebar row asks for its first card: the link's hash carries it to a page that opens, and this event to the page already open, where following the same link again changes nothing the router sees.
 export function targetNeedsYou(id: string): void {
   forgetFollowed(id)

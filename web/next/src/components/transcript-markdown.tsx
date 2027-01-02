@@ -64,7 +64,7 @@ import {
   transcriptLink,
   transcriptUrls,
 } from "@/lib/markdown"
-import { isNeedsYouAnchor, needsYouAnchor, targetNeedsYou } from "@/lib/needs-you"
+import { linkedCard, needsYouAnchor, targetNeedsYou } from "@/lib/needs-you"
 
 // Every message keeps its line breaks as written, his, a peer's and a session's own reply alike, as the terminal shows them; markdown alone would fold a single newline into its paragraph.
 const REMARK_PLUGINS = [...Object.values(defaultRemarkPlugins), remarkLineBreaks]
@@ -116,17 +116,20 @@ const CodeLinksContext = createContext<{
   scoped: ReadonlyMap<string, ReadonlyMap<string, string>>
 } | null>(null)
 
-// A link to an Inbox card opens it the way a sidebar row's does, showing its tab first when another tab shows.
-const openCard = (anchor: string) => (event: MouseEvent) => {
-  event.preventDefault()
-  targetNeedsYou(anchor.slice(needsYouAnchor("").length))
-}
+// A link to an Inbox card opens it the way a sidebar row's does, showing its tab first when another tab shows; go lets the browser follow the link too.
+const openCard =
+  (anchor: string, go = false) =>
+  (event: MouseEvent) => {
+    if (!go) event.preventDefault()
+    targetNeedsYou(anchor.slice(needsYouAnchor("").length))
+  }
 
 // Markdown links, autolinks and raw <a> tags alike arrive here, after transcriptUrlTransform: an http or https link opens at once, another site's in a new tab with no opener or referrer, our own in this one, and any other href shows as its text. target and rel are set here last, so a raw tag's own cannot change them. A link to a live agent's view (an @Name) keeps the agent's raw session name on hover, as the sender label does.
 function TranscriptLink({ children, href, ...props }: ComponentProps<"a">) {
   const { sessions } = use(SessionsContext)
   const onInbox = use(InboxRefsContext) !== null
   const link = typeof href === "string" ? transcriptLink(href, config.app.url) : null
+  const card = link && !link.external ? linkedCard(link.href) : null
   const worker = sessions && link && !link.external ? viewWorker(link.href, sessions) : null
   if (!link) return <span>{children}</span>
   const kept = Object.fromEntries(
@@ -142,9 +145,7 @@ function TranscriptLink({ children, href, ...props }: ComponentProps<"a">) {
       data-streamdown="link"
       href={link.href}
       {...(link.external ? { rel: "noopener noreferrer", target: "_blank" } : {})}
-      {...(onInbox && isNeedsYouAnchor(link.href.slice(1))
-        ? { onClick: openCard(link.href.slice(1)) }
-        : {})}
+      {...(card ? { onClick: openCard(card, !(onInbox && link.href.startsWith("#"))) } : {})}
     >
       {children}
     </a>
