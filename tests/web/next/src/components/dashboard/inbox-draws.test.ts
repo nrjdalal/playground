@@ -18,7 +18,7 @@ import {
   type Shelf,
   targetStep,
 } from "../../../../../../web/next/src/lib/inbox"
-import { LOOK_KEY } from "../../../../../../web/next/src/lib/inbox-look"
+import { INBOX_STORE_KEY } from "../../../../../../web/next/src/lib/inbox-store"
 import { needsYouAnchor } from "../../../../../../web/next/src/lib/needs-you"
 
 // What the Inbox draws beside every page, and when: a card on a shelf nobody has opened is not drawn, and one an update did not change is not drawn again (PG-4734).
@@ -272,7 +272,7 @@ describe("how the owner left the Inbox", () => {
   beforeAll(() =>
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
-      value: { getItem: (key: string) => (key === LOOK_KEY ? raw : null) } as Storage,
+      value: { getItem: (key: string) => (key === INBOX_STORE_KEY ? raw : null) } as Storage,
     }),
   )
   afterAll(() => {
@@ -318,8 +318,14 @@ describe("how the owner left the Inbox", () => {
   // read from the source, since a page drawn once to words runs no effect
   test("every way to open or collapse a card is kept, and so is each list he has seen", async () => {
     const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
-    expect(source).toContain("if (toggled !== null) saveFold(item.id, shelf, toggled)\n")
-    expect(source).toContain("if (order) saveSeen(order)\n")
+    expect(source).toContain(
+      "if (toggled !== null) saveFold(item.id, shelf, toggled)\n  }, [item.id, shelf, toggled])\n",
+    )
+    // each way to collapse a card drops its own link from the address too
+    expect(source).toContain("if (!open) dropNeedsYouLink(item.id)\n")
+    for (const way of ["        turn(!open)\n", "setOpen={turn}", "onToggle={() => turn(!open)}"])
+      expect(source).toContain(way)
+    expect(source).toContain("if (order) saveSeen(order)\n  }, [order])\n")
     // what he takes from behind the button counts over what he had seen
     expect(source).toContain("pinnedView(shown, order ?? seenOrder(shown, seen))\n")
   })

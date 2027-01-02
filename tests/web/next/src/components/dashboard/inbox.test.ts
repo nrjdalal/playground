@@ -2909,7 +2909,7 @@ describe("a card's chevron and drag handle in its band (PG-2737)", () => {
     expect(keys).toContain(
       'if (open) event.currentTarget.querySelector<HTMLElement>("[data-chevron]")?.focus()',
     )
-    expect(keys.indexOf("[data-chevron]")).toBeLessThan(keys.indexOf("setToggled(!open)"))
+    expect(keys.indexOf("[data-chevron]")).toBeLessThan(keys.indexOf("turn(!open)"))
   })
 
   test("a card that just moved keeps its handle focusable, dimmed, so a keyboard move keeps its place", () => {

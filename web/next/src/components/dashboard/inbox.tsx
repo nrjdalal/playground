@@ -246,9 +246,14 @@ import {
   waiting,
   withRanks,
 } from "@/lib/inbox"
-import { keptFold, readLook, saveFold, saveSeen } from "@/lib/inbox-look"
+import { keptFold, readInboxStore, saveFold, saveSeen } from "@/lib/inbox-store"
 import { JOBS_QUERY_KEY } from "@/lib/jobs"
-import { needsYouAnchor, targetNeedsYou, useNeedsYouTarget } from "@/lib/needs-you"
+import {
+  dropNeedsYouLink,
+  needsYouAnchor,
+  targetNeedsYou,
+  useNeedsYouTarget,
+} from "@/lib/needs-you"
 import { insertPaste } from "@/lib/paste"
 import { OPEN_PREVIEW, takePreview } from "@/lib/previews"
 import { replyRoute, useTypedReply } from "@/lib/reply"
@@ -1374,6 +1379,10 @@ export function InboxCard({
   useEffect(() => {
     if (toggled !== null) saveFold(item.id, shelf, toggled)
   }, [item.id, shelf, toggled])
+  const turn = (open: boolean) => {
+    setToggled(open)
+    if (!open) dropNeedsYouLink(item.id)
+  }
   const [unfolded, setUnfolded] = useState(false)
   if (unfold !== unfolded) {
     setUnfolded(unfold)
@@ -2010,7 +2019,7 @@ export function InboxCard({
         event.preventDefault()
         // a collapse can hide the focused footer button, so focus goes first to the band's chevron, which stays
         if (open) event.currentTarget.querySelector<HTMLElement>("[data-chevron]")?.focus()
-        setToggled(!open)
+        turn(!open)
       }}
     >
       {/* the layer markCard tints: the whole card over its band's bleed to the pane's edges, square as the card is */}
@@ -2021,7 +2030,7 @@ export function InboxCard({
       />
       <KindBand
         busy={busy}
-        chevron={<Reopen open={open} setOpen={setToggled} />}
+        chevron={<Reopen open={open} setOpen={turn} />}
         focusHeld={focusHeld}
         handle={
           <Hint content={held ?? "Move: drag it, or press Space, then the arrows, then Space"}>
@@ -2043,7 +2052,7 @@ export function InboxCard({
         item={item}
         now={now}
         onRead={() => read()}
-        onToggle={() => setToggled(!open)}
+        onToggle={() => turn(!open)}
         // one toggle beside the handle, filled while pinned
         pin={
           <Hint
@@ -2686,7 +2695,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   // the ids in the order he sees them, set on the first read and when he takes what waits behind the pill
   const [order, setOrder] = useState<string[] | null>(null)
   // what he had seen when the page opened, so what came since waits behind the pill after a reload too
-  const [seen] = useState(() => readLook().seen)
+  const [seen] = useState(() => readInboxStore().seen)
   useEffect(() => {
     if (order) saveSeen(order)
   }, [order])

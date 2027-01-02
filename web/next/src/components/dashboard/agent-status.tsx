@@ -5,7 +5,7 @@ import Link from "next/link"
 import { Hint } from "@/components/hint"
 import { type InboxWait, type LiveFacts, statusParts, type StatusTone } from "@/lib/agents"
 import { itemTag } from "@/lib/inbox"
-import { needsYouAnchor } from "@/lib/needs-you"
+import { needsYouAnchor, targetNeedsYou } from "@/lib/needs-you"
 import { PR_TONES, prTone } from "@/lib/status-icons"
 
 // Words take no state colour, the row's icon carrying it: only a quiet phrase is muted.
@@ -41,6 +41,7 @@ export function AgentStatus({
       <Link
         href={`/dashboard#${needsYouAnchor(waitsOn.id)}`}
         className={cn(classes, "hover:underline")}
+        onClick={() => targetNeedsYou(waitsOn.id)}
       >
         {text}
       </Link>

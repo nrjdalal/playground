@@ -443,6 +443,13 @@ export function targetNeedsYou(id: string): void {
   window.dispatchEvent(new CustomEvent<string>(TARGET_EVENT, { detail: needsYouAnchor(id) }))
 }
 
+// Takes a card's own link out of the address once the owner collapses it, so a reload or a list drawn new does not open it again.
+export function dropNeedsYouLink(id: string): void {
+  const { hash, pathname, search } = window.location
+  if (hashAnchor(hash) === needsYouAnchor(id))
+    window.history.replaceState(null, "", pathname + search)
+}
+
 // How a card was asked for: a click (targetNeedsYou, from a row or a chip) or a link (the URL's hash alone, as a page loads with it).
 export type TargetSource = "click" | "link"
 
@@ -462,15 +469,21 @@ export function useNeedsYouTarget(
   const seen = useRef<string | null>(null)
   const scroll = useEffectEvent(scrollTo)
   useEffect(() => {
-    const onTarget = (event: Event) => {
-      const anchor = (event as CustomEvent<string>).detail
+    const ask = (anchor: string, source: TargetSource) => {
       if (!isNeedsYouAnchor(anchor)) return
-      wanted.current = { anchor, source: "click" }
+      wanted.current = { anchor, source }
       done.current = null
-      if (ready && scroll(anchor, "click")) done.current = anchor
+      if (ready && scroll(anchor, source)) done.current = anchor
     }
+    const onTarget = (event: Event) => ask((event as CustomEvent<string>).detail, "click")
+    // a link pasted into the open page's address, the last card's again included, since a collapse took that one out
+    const onHash = () => ask(hashAnchor(window.location.hash), "link")
     window.addEventListener(TARGET_EVENT, onTarget)
-    return () => window.removeEventListener(TARGET_EVENT, onTarget)
+    window.addEventListener("hashchange", onHash)
+    return () => {
+      window.removeEventListener(TARGET_EVENT, onTarget)
+      window.removeEventListener("hashchange", onHash)
+    }
   }, [ready])
   useEffect(() => {
     const hash = hashAnchor(window.location.hash)

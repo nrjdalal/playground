@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test"
+import { join } from "node:path"
 
 import type { Entry } from "../../../../../api/hono/src/lib/dashboard/transcript"
 import {
   cardHref,
+  dropNeedsYouLink,
   feedAnswerBody,
   feedItemNeed,
   feedNeeds,
@@ -663,6 +665,40 @@ describe("lostPrompt", () => {
     expect(lostPrompt(worker({ feed: picker(), lifecycle: "needsInput" }))).toBeNull()
     expect(lostPrompt(worker({ lifecycle: "running" }))).toBeNull()
   })
+})
+
+test("collapsing a card takes its own link out of the address, and leaves any other hash", () => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, "window")
+  const after = (hash: string) => {
+    let url = "unchanged"
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        history: { replaceState: (_: null, __: string, to: string) => void (url = to) },
+        location: { hash, pathname: "/dashboard", search: "?worker=w1" },
+      },
+    })
+    dropNeedsYouLink("a")
+    return url
+  }
+  try {
+    expect(after("#needs-you-a")).toBe("/dashboard?worker=w1")
+    for (const hash of ["#needs-you-b", "#fn-1", ""]) expect(after(hash)).toBe("unchanged")
+  } finally {
+    if (real) Object.defineProperty(globalThis, "window", real)
+    else delete (globalThis as { window?: Window }).window
+  }
+})
+
+// read from the source, since the hook runs in a browser alone
+test("a link pasted into the open page's address asks for its card, the last one's again included", async () => {
+  const source = await Bun.file(
+    join(import.meta.dir, "../../../../../web/next/src/lib/needs-you.ts"),
+  ).text()
+  expect(source).toContain('const onHash = () => ask(hashAnchor(window.location.hash), "link")\n')
+  expect(source).toContain('window.addEventListener("hashchange", onHash)\n')
+  // what an ask does: forgets that the card was reached before
+  expect(source).toContain("wanted.current = { anchor, source }\n      done.current = null\n")
 })
 
 describe("hashTarget", () => {
