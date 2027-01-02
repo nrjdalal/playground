@@ -13,6 +13,7 @@ import { mainCheckout } from "./no-main-checkout"
 import { readsWords } from "./read-only"
 import { registryName, sessionRole } from "./role"
 import {
+  bothWays,
   type Command,
   type Env,
   examine,
@@ -846,7 +847,8 @@ export function live(environment: Environment): Lookup {
 }
 
 if (import.meta.main) {
-  const reason = await check(await input("no-outside-pr-code", "guard"))
+  const raw = await input("no-outside-pr-code", "guard")
+  const reason = await bothWays({}, () => check(raw))
   if (reason) {
     console.error(reason)
     process.exit(2)

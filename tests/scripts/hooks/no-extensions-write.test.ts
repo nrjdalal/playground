@@ -676,6 +676,10 @@ describe("a quoted argument is read as a command line only where a program runs 
     ["awk matching a line naming a runner", "awk '/watch/' /dev/null"],
     ["awk matching a regex alternation", "awk '/foo|bar/' f"],
     ["awk matching a regex alternation with a block", "awk '/foo|bar/ {print $2}' f"],
+    ["awk replacing a paren into a file", `awk '{ sub(/x[(]/, "") } 1' f > g`],
+    ["jq replacing a paren into a file", `jq '"\\(.a | sub("x(y"; ""))"' f > g`],
+    ["perl replacing a paren in place", "perl -pi -e 's/a[(]/b/' f"],
+    ["sed -i deleting a line holding a paren", "sed -i '' '/a(/d' f"],
     ["awk matching a field to a string alternation", `awk '$1 ~ "a|b"' f`],
     ["awk matching a field to a grouped alternation", "awk '$1 ~ /^(a|b)/' f"],
     [

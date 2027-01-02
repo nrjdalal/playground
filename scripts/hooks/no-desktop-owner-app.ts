@@ -10,6 +10,7 @@ import {
   type Env,
   examine,
   lex,
+  lexText,
   parse,
   program,
   readPath,
@@ -231,7 +232,7 @@ async function runsTool(line: string): Promise<boolean> {
       first?.value.includes("/")
         ? "runs"
         : undefined
-    return (await run(lex(line), env, visit)) !== undefined
+    return (await run(lexText(line), env, visit)) !== undefined
   } catch {
     return true
   }

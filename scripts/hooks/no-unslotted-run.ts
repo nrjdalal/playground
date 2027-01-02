@@ -34,6 +34,7 @@ import {
   GIT_TAKES,
   knownVariables,
   lex,
+  lexText,
   parse,
   parseFlags,
   pathOf,
@@ -252,7 +253,7 @@ const TURBO_LIGHT = /^(?:--help|-h|--version|--dry(?:-run)?(?:=.*)?)$/
 
 // A program's words as the shell reads each one as a line, its quotes removed and its redirects dropped, so a script word (sh -c '<script>') shows the words of every command in it
 const lineWords = (values: string[]) =>
-  values.flatMap((v) => lex(v).commands.flatMap((c) => c.words.map((w) => w.value)))
+  values.flatMap((v) => lexText(v).commands.flatMap((c) => c.words.map((w) => w.value)))
 
 // Whether a program a runner's -p puts next beside (sh -c '<script>', env) runs next build among its words.
 const nextBuild = (values: string[]) =>
