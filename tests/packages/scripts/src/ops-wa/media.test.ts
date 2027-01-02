@@ -306,7 +306,7 @@ describe("whisper-cli's run", () => {
   })
 
   test("one that ignores a plain stop is killed at its limit", async () => {
-    const heard = await stdoutRun(50)(["sh", "-c", "trap '' TERM; while :; do :; done"])
+    const heard = await stdoutRun(50)(["sh", "-c", "trap '' TERM; exec sleep 15"])
     expect(heard.code).not.toBe(0)
   })
 })

@@ -389,7 +389,7 @@ export async function readGroup(
   else if (atOnce) await bundle(io, state, entry)
 }
 
-// What waits as one line of data, by the group's short name as it is now; what does not fit waits for the next, which at once is the oldest of them, and never first, the message that sent it. A voice note whose words can still come stays, and goes at once when they are in. A group with no name any more keeps no word.
+// What waits as one line of data, by the group's short name as it is now; what does not fit waits for the next, sent at once, it leaves the oldest behind, and never first, the message that sent it. A voice note whose words can still come stays, and goes at once when they are in. A group with no name any more keeps no word.
 async function bundle(io: Io, state: State, first?: Entry) {
   const name = await groupNameOf(dirname(io.dir), state.group)
   if (!name) return empty(io, state)
@@ -408,7 +408,10 @@ async function bundle(io: Io, state: State, first?: Entry) {
   for (const entry of waiting) if (waits(entry, at)) entry.hear!.atOnce = true
   await io.relay("dispatcher", bundleLine(name, lines, state), true)
   const now = io.now()
-  await save(io.dir, { ...state, last: now, left: 0, missed: 0, since: now, waiting })
+  const next = { ...state, last: now, left: 0, missed: 0, since: now, waiting }
+  await save(io.dir, next)
+  // a long transcript fills a bundle, so with a note in the talk the next one follows at once, and nothing waits for a note
+  if (fits.size < ready.length && ready.some((entry) => entry.hear)) await bundle(io, next)
 }
 const empty = (io: Io, state: State) => unlink(fileFor(io.dir, state.group))
 

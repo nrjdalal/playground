@@ -48,13 +48,15 @@ export const sniff = (bytes: Uint8Array): string | undefined => {
   if (head.startsWith("RIFF") && head.slice(8) === "WEBP") return "image/webp"
 }
 
-// Pure: a voice note's type by its first bytes: Ogg with Opus or Vorbis, mp4 with no video track, or mpeg; undefined for anything else. Apart from sniff, so nothing that asks for a photo or a PDF gets sound.
+// Pure: a voice note's type by its first bytes: Ogg with Opus or Vorbis, mp4 with a sound track and no video one, or mpeg; undefined for anything else. Apart from sniff, so nothing that asks for a photo or a PDF gets sound.
 export const soundOf = (bytes: Uint8Array): string | undefined => {
   const all = Buffer.from(bytes)
   const head = all.subarray(0, 36).toString("latin1")
   if (/^OggS[^]{24}(OpusHead|[^]vorbis)/.test(head)) return "audio/ogg"
-  if (head.slice(4, 8) === "ftyp" && !/hdlr[^]{8}vide/.test(all.toString("latin1")))
-    return "audio/mp4"
+  if (head.slice(4, 8) === "ftyp") {
+    const file = all.toString("latin1")
+    return /hdlr[^]{8}soun/.test(file) && !/hdlr[^]{8}vide/.test(file) ? "audio/mp4" : undefined
+  }
   // an ID3 tag, or the first frame of MPEG layer III
   if (/^(ID3|\xff[\xe2\xe3\xf2\xf3\xfa\xfb])/.test(head)) return "audio/mpeg"
 }

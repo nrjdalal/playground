@@ -1080,18 +1080,21 @@ describe("a voice note in a group read whole (PG-4851)", () => {
     expect(existsSync(h.media)).toBe(false)
   })
 
-  test("messages after it, in its group and in another, go on time while it is read, and it goes as soon as it is", async () => {
+  test("messages after it, in its group, in another and in the owner's chat, go on time while it is read, and it goes as soon as it is", async () => {
     const h = withNotes()
     await h.say(note)
     await h.say("after it")
     await h.say("the family's", { group: FAMILY })
+    h.fake.upsert([h.fake.message(jid(OWNER), "my own words")])
+    await until(() => h.orders.length > 0)
+    expect(h.orders.join("\n")).toContain("my own words")
     await h.pass(QUIET_MS)
     expect(h.data).toHaveLength(2)
     expect(h.data.flatMap((line) => texts(h.rows(line))).toSorted()).toEqual([
       "after it",
       "the family's",
     ])
-    await h.pass(QUIET_MS)
+    await h.pass(PASS)
     expect(h.data).toHaveLength(2)
     h.notes[0]!.end(words("made up"))
     await h.settled()
@@ -1109,11 +1112,11 @@ describe("a voice note in a group read whole (PG-4851)", () => {
     for (let i = 0; i < 8; i++) await h.say("x".repeat(1_900))
     h.notes[0]!.end(words("yes"))
     await h.settled()
-    expect(h.data).toHaveLength(1)
-    const rows = h.rows()
+    expect(h.data).toHaveLength(2)
+    const rows = h.rows(h.data[0])
     expect(rows[0]).toMatchObject({ quotes: "m7", toUs: true, transcript: "yes" })
     expect(rows.length).toBeLessThan(9)
-    await h.pass(QUIET_MS)
+    // what did not fit follows at once
     expect(texts(h.rows())).toContain("before")
   })
 
@@ -1126,21 +1129,48 @@ describe("a voice note in a group read whole (PG-4851)", () => {
     expect(texts(h.rows())).toEqual(["before", undefined])
   })
 
+  test("long transcripts hold up no text and no other note: bundle follows bundle until each has gone", async () => {
+    const h = withNotes()
+    for (let i = 0; i < 3; i++) await h.say(note)
+    await h.say("after them")
+    for (let i = 0; i < 3; i++) {
+      h.notes[i]!.end(words("a".repeat(10_250)))
+      await h.settled()
+    }
+    await h.pass(QUIET_MS)
+    expect(h.data.map((line) => h.rows(line).map(({ id }) => id))).toEqual([
+      ["in1"],
+      ["in2"],
+      ["in3", "in4"],
+    ])
+  })
+
+  test("with no note in it, what does not fit in a bundle waits for the next", async () => {
+    const h = withNotes()
+    for (let i = 0; i < 9; i++) await h.say("x".repeat(1_900))
+    await h.pass(QUIET_MS)
+    expect(h.data).toHaveLength(1)
+    await h.pass(QUIET_MS)
+    expect(h.data).toHaveLength(2)
+  })
+
   test("words that come while another message is fetched lose neither", async () => {
     const h = withNotes()
     await h.say(note)
     h.state.bytes = PDF
     const { download } = h.groupMedia
-    let fetched = () => {}
+    const started = Promise.withResolvers<void>()
+    const fetched = Promise.withResolvers<void>()
     h.groupMedia.download = async (m, max) => {
-      await new Promise<void>((resolve) => (fetched = resolve))
+      started.resolve()
+      await fetched.promise
       return download(m, max)
     }
     const said = h.say(pdf())
-    await Bun.sleep(5)
+    await started.promise
     h.notes[0]!.end(words("the red boat"))
     await Bun.sleep(5)
-    fetched()
+    fetched.resolve()
     await said
     await h.settled()
     await h.pass(QUIET_MS)
@@ -1277,15 +1307,16 @@ describe("a voice note in a group read whole (PG-4851)", () => {
       of("\xff\xfb\x90"),
       of("\xff\xf3\x90"),
     ]).toEqual(["audio/ogg", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/mpeg", "audio/mpeg"])
-    // an Ogg of pictures, a video, a JPEG, raw AAC, a playlist and nothing
+    // an Ogg of pictures, a video with sound, a HEIC picture, a JPEG, raw AAC, a playlist and nothing
     expect([
       of(`${page}\x80theora`),
-      soundOf(VIDEO),
+      soundOf(Buffer.concat([MP4, VIDEO])),
+      of("\0\0\0\x18ftypheic made up hdlr\0\0\0\0\0\0\0\0pict"),
       of("\xff\xd8\xff"),
       of("\xff\xf1\x50"),
       of("#EXTM3U"),
       of(""),
-    ]).toEqual(Array(6).fill(undefined))
+    ]).toEqual(Array(7).fill(undefined))
     expect([OGG, MP4, VIDEO].map(sniff)).toEqual(Array(3).fill(undefined))
   })
 })
