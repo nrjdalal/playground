@@ -8,7 +8,6 @@ import {
   feedAnswerBody,
   feedItemNeed,
   feedNeeds,
-  followedAtLoad,
   forgetFollowed,
   hashAnchor,
   hashTarget,
@@ -16,6 +15,7 @@ import {
   isFollowed,
   isNeedsYouAnchor,
   linkedCard,
+  loadFollowed,
   lostPrompt,
   markFollowed,
   mayHaveGone,
@@ -674,12 +674,68 @@ describe("lostPrompt", () => {
 })
 
 describe("a link opens its card once", () => {
-  test("a page that a reload, Back or a restored tab loads has followed its link, and a navigation has not", () => {
-    for (const type of ["reload", "back_forward"])
-      expect(followedAtLoad(type, "#needs-you-a")).toEqual(["needs-you-a"])
-    for (const type of ["navigate", undefined])
-      expect(followedAtLoad(type, "#needs-you-a")).toEqual([])
-  })
+  // A stand-in for the tab's sessionStorage, which a reload keeps and a new tab starts without.
+  const inTab = (run: (tab: { kept: string | null; refuse: boolean }) => void) => {
+    const real = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage")
+    const tab = { kept: null as string | null, refuse: false }
+    const held = <T>(value: () => T) => {
+      if (tab.refuse) throw new Error("SecurityError")
+      return value()
+    }
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem: () => held(() => tab.kept),
+        setItem: (_key: string, value: string) => held(() => void (tab.kept = value)),
+      },
+    })
+    try {
+      run(tab)
+    } finally {
+      tab.refuse = false
+      tab.kept = null
+      loadFollowed("navigate", "")
+      if (real) Object.defineProperty(globalThis, "sessionStorage", real)
+      else delete (globalThis as { sessionStorage?: Storage }).sessionStorage
+    }
+  }
+  const both = () => [isFollowed("needs-you-a"), isFollowed("needs-you-b")]
+
+  test("a tab keeps the links it followed through a reload on a page whose address names no card, so Back opens none of them again", () =>
+    inTab(() => {
+      loadFollowed("navigate", "#needs-you-a")
+      markFollowed("needs-you-a")
+      markFollowed("needs-you-b")
+      for (const type of ["reload", "back_forward"])
+        for (const hash of ["", "#needs-you-a"]) {
+          loadFollowed(type, hash)
+          expect(both()).toEqual([true, true])
+        }
+      forgetFollowed("b")
+      loadFollowed("reload", "")
+      expect(both()).toEqual([true, false])
+    }))
+
+  test("a navigation follows the link in its address anew, and still does when it is reloaded before its card is reached", () =>
+    inTab(() => {
+      markFollowed("needs-you-a")
+      markFollowed("needs-you-b")
+      for (const type of ["navigate", "reload"]) {
+        loadFollowed(type, "#needs-you-a")
+        expect(both()).toEqual([false, true])
+      }
+    }))
+
+  test("a new tab has followed no link, and a browser that refuses storage keeps the page's own", () =>
+    inTab((tab) => {
+      loadFollowed("navigate", "#needs-you-a")
+      expect(both()).toEqual([false, false])
+      tab.refuse = true
+      markFollowed("needs-you-a")
+      expect(both()).toEqual([true, false])
+      loadFollowed("reload", "#needs-you-a")
+      expect(both()).toEqual([false, false])
+    }))
 
   test("a reached card stays followed until a click on its own link", () => {
     const real = Object.getOwnPropertyDescriptor(globalThis, "window")
@@ -687,7 +743,6 @@ describe("a link opens its card once", () => {
       configurable: true,
       value: { dispatchEvent: () => true },
     })
-    const both = () => [isFollowed("needs-you-a"), isFollowed("needs-you-b")]
     try {
       expect(both()).toEqual([false, false])
       markFollowed("needs-you-a")
@@ -722,8 +777,10 @@ describe("a link opens its card once", () => {
     const source = await Bun.file(
       join(import.meta.dir, "../../../../../web/next/src/lib/needs-you.ts"),
     ).text()
-    // the page's own load is read once, as its list of links already followed
-    expect(source).toContain("          ?.type,\n        window.location.hash,\n      ),\n)\n")
+    // the page's own load is read once, as it loads
+    expect(source).toContain(
+      'if (typeof window !== "undefined")\n  loadFollowed(\n    (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)\n      ?.type,\n    window.location.hash,\n  )\n',
+    )
     expect(source).toContain(
       "wanted.current = hashTarget(wanted.current, hash)\n      if (asksAnew(hash)) done.current = null\n",
     )

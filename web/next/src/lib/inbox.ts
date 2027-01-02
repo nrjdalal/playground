@@ -498,7 +498,7 @@ export const needsYou = (item: InboxItem): boolean =>
           !(item.answer && ("dismissedAt" in item.answer || "choice" in item.answer)))
       : (item.status === "open" && chosen(item)?.choice !== "replied") || sendFailed(item)
 
-// Pure: whether a card shows folded until he opens it: every card but one that needs an answer now, so an ask put away with Later folds until its time and a card that rises to needing him shows open.
+// Pure: whether a card shows folded until he opens it: every card but one that needs an answer now, so an ask put away with Later folds until its time and a card that rises to needing him shows open, unless he collapsed it by hand.
 export const foldsByDefault = (item: InboxItem, now: number): boolean =>
   !needsYou(item) ||
   (item.kind !== "update" &&
