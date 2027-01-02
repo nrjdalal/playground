@@ -438,9 +438,54 @@ const TARGET_EVENT = "needs-you:target"
 // Pure: whether an anchor names a card rather than a chat message.
 export const isNeedsYouAnchor = (anchor: string): boolean => anchor.startsWith(needsYouAnchor(""))
 
+// Pure: the card a link of this app names, by its hash, as a short link (#needs-you-<id>) or a full address; null for none.
+export const linkedCard = (href: string): string | null => {
+  const anchor = hashAnchor(href.slice(href.indexOf("#") + 1))
+  return href.includes("#") && isNeedsYouAnchor(anchor) ? anchor : null
+}
+
 // A sidebar row asks for its first card: the link's hash carries it to a page that opens, and this event to the page already open, where following the same link again changes nothing the router sees.
 export function targetNeedsYou(id: string): void {
+  forgetFollowed(id)
   window.dispatchEvent(new CustomEvent<string>(TARGET_EVENT, { detail: needsYouAnchor(id) }))
+}
+
+const FOLLOWED_KEY = "dashboard.inbox.followed.v1"
+
+// The cards whose links this tab has followed, so a link still in its address or its history does not open its card again over the owner's own collapse; kept in the tab's storage across a reload, and here alone where the browser refuses it.
+const followed = new Set<string>()
+const keepFollowed = () => {
+  try {
+    sessionStorage.setItem(FOLLOWED_KEY, [...followed].join(" "))
+  } catch {}
+}
+// A page that loads takes back what its tab had followed, less the card in its address when a link brought it there, since a reload and Back follow no link.
+export function loadFollowed(type: string | undefined, hash: string): void {
+  followed.clear()
+  try {
+    for (const anchor of sessionStorage.getItem(FOLLOWED_KEY)?.match(/\S+/g) ?? [])
+      followed.add(anchor)
+  } catch {}
+  if (type === "navigate") followed.delete(hashAnchor(hash))
+  keepFollowed()
+}
+if (typeof window !== "undefined")
+  loadFollowed(
+    (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)
+      ?.type,
+    window.location.hash,
+  )
+export const isFollowed = (anchor: string): boolean => followed.has(anchor)
+// Whether a hash that lands asks for its card anew: one that names no card, or a card already followed, asks for nothing.
+export const asksAnew = (hash: string): boolean => isNeedsYouAnchor(hash) && !isFollowed(hash)
+export function markFollowed(anchor: string): void {
+  followed.add(anchor)
+  keepFollowed()
+}
+// A click on a card's link follows it anew.
+export function forgetFollowed(id: string): void {
+  followed.delete(needsYouAnchor(id))
+  keepFollowed()
 }
 
 // How a card was asked for: a click (targetNeedsYou, from a row or a chip) or a link (the URL's hash alone, as a page loads with it).
@@ -478,6 +523,7 @@ export function useNeedsYouTarget(
     if (hash !== seen.current) {
       seen.current = hash
       wanted.current = hashTarget(wanted.current, hash)
+      if (asksAnew(hash)) done.current = null
     }
     const target = wanted.current
     if (!ready || !target || done.current === target.anchor) return

@@ -83,4 +83,10 @@ describe("AgentStatus", () => {
     expect(waiting).toContain("Stuck")
     expect(waiting).not.toMatch(/text-(muted-foreground|destructive|caution|success)/)
   })
+
+  // read from the source, since a page drawn once to words holds no handler
+  test("a Waiting label follows its card's link anew on each click, and leaves the rest to the link", async () => {
+    const source = await Bun.file(join(web, "src/components/dashboard/agent-status.tsx")).text()
+    expect(source).toContain("onClick={() => forgetFollowed(waitsOn.id)}\n")
+  })
 })
