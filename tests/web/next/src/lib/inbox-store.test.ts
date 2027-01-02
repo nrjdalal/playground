@@ -32,7 +32,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
-  // a read of an emptied storage empties the module's copy too
+  // a read of an emptied storage empties the module's copy too, unless the case left a storage that throws
   store.clear()
   readInboxStore()
   if (real) Object.defineProperty(globalThis, "localStorage", real)

@@ -4,24 +4,28 @@ import { join } from "node:path"
 import type { Entry } from "../../../../../api/hono/src/lib/dashboard/transcript"
 import {
   cardHref,
-  dropNeedsYouLink,
   feedAnswerBody,
   feedItemNeed,
   feedNeeds,
+  followedAtLoad,
+  forgetFollowed,
   hashAnchor,
   hashTarget,
   isAnswered,
+  isFollowed,
   isNeedsYouAnchor,
-  mayHaveGone,
   lostPrompt,
+  markFollowed,
+  mayHaveGone,
   needsYouPlaces,
   nextStep,
   previewed,
   sessionWaiting,
-  submitWhy,
   streamItems,
-  waitingSessions,
   type StreamNeed,
+  submitWhy,
+  targetNeedsYou,
+  waitingSessions,
 } from "../../../../../web/next/src/lib/needs-you"
 
 // Worker's type comes through the lib, as dashboard.test.ts takes it: the API's workers module resolves its own @/ paths, which the web's config cannot.
@@ -667,38 +671,45 @@ describe("lostPrompt", () => {
   })
 })
 
-test("collapsing a card takes its own link out of the address, and leaves any other hash", () => {
-  const real = Object.getOwnPropertyDescriptor(globalThis, "window")
-  const after = (hash: string) => {
-    let url = "unchanged"
+describe("a link opens its card once", () => {
+  test("a page that a reload, Back or a restored tab loads has followed its link, and a navigation has not", () => {
+    for (const type of ["reload", "back_forward"])
+      expect(followedAtLoad(type, "#needs-you-a")).toEqual(["needs-you-a"])
+    for (const type of ["navigate", undefined])
+      expect(followedAtLoad(type, "#needs-you-a")).toEqual([])
+  })
+
+  test("a reached card stays followed until a click on its own link", () => {
+    const real = Object.getOwnPropertyDescriptor(globalThis, "window")
     Object.defineProperty(globalThis, "window", {
       configurable: true,
-      value: {
-        history: { replaceState: (_: null, __: string, to: string) => void (url = to) },
-        location: { hash, pathname: "/dashboard", search: "?worker=w1" },
-      },
+      value: { dispatchEvent: () => true },
     })
-    dropNeedsYouLink("a")
-    return url
-  }
-  try {
-    expect(after("#needs-you-a")).toBe("/dashboard?worker=w1")
-    for (const hash of ["#needs-you-b", "#fn-1", ""]) expect(after(hash)).toBe("unchanged")
-  } finally {
-    if (real) Object.defineProperty(globalThis, "window", real)
-    else delete (globalThis as { window?: Window }).window
-  }
-})
+    const both = () => [isFollowed("needs-you-a"), isFollowed("needs-you-b")]
+    try {
+      expect(both()).toEqual([false, false])
+      markFollowed("needs-you-a")
+      markFollowed("needs-you-b")
+      expect(both()).toEqual([true, true])
+      forgetFollowed("a")
+      expect(both()).toEqual([false, true])
+      targetNeedsYou("b")
+      expect(both()).toEqual([false, false])
+    } finally {
+      if (real) Object.defineProperty(globalThis, "window", real)
+      else delete (globalThis as { window?: Window }).window
+    }
+  })
 
-// read from the source, since the hook runs in a browser alone
-test("a link pasted into the open page's address asks for its card, the last one's again included", async () => {
-  const source = await Bun.file(
-    join(import.meta.dir, "../../../../../web/next/src/lib/needs-you.ts"),
-  ).text()
-  expect(source).toContain('const onHash = () => ask(hashAnchor(window.location.hash), "link")\n')
-  expect(source).toContain('window.addEventListener("hashchange", onHash)\n')
-  // what an ask does: forgets that the card was reached before
-  expect(source).toContain("wanted.current = { anchor, source }\n      done.current = null\n")
+  // read from the source, since the hook runs in a browser alone
+  test("a link that lands for a card not followed is asked for, the last card's included", async () => {
+    const source = await Bun.file(
+      join(import.meta.dir, "../../../../../web/next/src/lib/needs-you.ts"),
+    ).text()
+    expect(source).toContain(
+      "wanted.current = hashTarget(wanted.current, hash)\n      if (!isFollowed(hash)) done.current = null\n",
+    )
+  })
 })
 
 describe("hashTarget", () => {

@@ -85,8 +85,8 @@ describe("AgentStatus", () => {
   })
 
   // read from the source, since a page drawn once to words holds no handler
-  test("a Waiting label asks for its card on each click, since its address may be the one already open", async () => {
+  test("a Waiting label follows its card's link anew on each click, and leaves the rest to the link", async () => {
     const source = await Bun.file(join(web, "src/components/dashboard/agent-status.tsx")).text()
-    expect(source).toContain("onClick={() => targetNeedsYou(waitsOn.id)}\n")
+    expect(source).toContain("onClick={() => forgetFollowed(waitsOn.id)}\n")
   })
 })

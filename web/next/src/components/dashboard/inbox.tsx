@@ -249,7 +249,8 @@ import {
 import { keptFold, readInboxStore, saveFold, saveSeen } from "@/lib/inbox-store"
 import { JOBS_QUERY_KEY } from "@/lib/jobs"
 import {
-  dropNeedsYouLink,
+  isFollowed,
+  markFollowed,
   needsYouAnchor,
   targetNeedsYou,
   useNeedsYouTarget,
@@ -1379,10 +1380,6 @@ export function InboxCard({
   useEffect(() => {
     if (toggled !== null) saveFold(item.id, shelf, toggled)
   }, [item.id, shelf, toggled])
-  const turn = (open: boolean) => {
-    setToggled(open)
-    if (!open) dropNeedsYouLink(item.id)
-  }
   const [unfolded, setUnfolded] = useState(false)
   if (unfold !== unfolded) {
     setUnfolded(unfold)
@@ -2019,7 +2016,7 @@ export function InboxCard({
         event.preventDefault()
         // a collapse can hide the focused footer button, so focus goes first to the band's chevron, which stays
         if (open) event.currentTarget.querySelector<HTMLElement>("[data-chevron]")?.focus()
-        turn(!open)
+        setToggled(!open)
       }}
     >
       {/* the layer markCard tints: the whole card over its band's bleed to the pane's edges, square as the card is */}
@@ -2030,7 +2027,7 @@ export function InboxCard({
       />
       <KindBand
         busy={busy}
-        chevron={<Reopen open={open} setOpen={turn} />}
+        chevron={<Reopen open={open} setOpen={setToggled} />}
         focusHeld={focusHeld}
         handle={
           <Hint content={held ?? "Move: drag it, or press Space, then the arrows, then Space"}>
@@ -2052,7 +2049,7 @@ export function InboxCard({
         item={item}
         now={now}
         onRead={() => read()}
-        onToggle={() => turn(!open)}
+        onToggle={() => setToggled(!open)}
         // one toggle beside the handle, filled while pinned
         pin={
           <Hint
@@ -2792,7 +2789,8 @@ export function Inbox({ viewing }: { viewing: boolean }) {
       active: tab === "preview" ? null : tab,
       held,
       shelves: [["inbox", rows], ...shelves],
-      unfolded,
+      // a link already followed brings its card into view as he left it
+      unfolded: source === "link" && isFollowed(anchor) ? anchor : unfolded,
     })
     if (step === "take") take()
     else if (step === "unfold") setUnfolded(anchor)
@@ -2803,6 +2801,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     if (row === null || row.offsetParent === null) return false
     void scrollToCard(row)
     setUnfolded(null)
+    markFollowed(anchor)
     return true
   })
   const reply = useTypedReply()

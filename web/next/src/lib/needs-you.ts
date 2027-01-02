@@ -440,15 +440,28 @@ export const isNeedsYouAnchor = (anchor: string): boolean => anchor.startsWith(n
 
 // A sidebar row asks for its first card: the link's hash carries it to a page that opens, and this event to the page already open, where following the same link again changes nothing the router sees.
 export function targetNeedsYou(id: string): void {
+  forgetFollowed(id)
   window.dispatchEvent(new CustomEvent<string>(TARGET_EVENT, { detail: needsYouAnchor(id) }))
 }
 
-// Takes a card's own link out of the address once the owner collapses it, so a reload or a list drawn new does not open it again.
-export function dropNeedsYouLink(id: string): void {
-  const { hash, pathname, search } = window.location
-  if (hashAnchor(hash) === needsYouAnchor(id))
-    window.history.replaceState(null, "", pathname + search)
-}
+// Pure: the card whose link a loading page has followed before, none on a link's first load: a reload, Back and a restored tab bring the address back, and only a navigation follows its link.
+export const followedAtLoad = (type: string | undefined, hash: string): string[] =>
+  type === "reload" || type === "back_forward" ? [hashAnchor(hash)] : []
+
+// The cards whose links this page has followed, so a link still in the address does not open its card again over the owner's own collapse.
+const followed = new Set(
+  typeof window === "undefined"
+    ? []
+    : followedAtLoad(
+        (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)
+          ?.type,
+        window.location.hash,
+      ),
+)
+export const isFollowed = (anchor: string): boolean => followed.has(anchor)
+export const markFollowed = (anchor: string): void => void followed.add(anchor)
+// A click on a card's link follows it anew.
+export const forgetFollowed = (id: string): void => void followed.delete(needsYouAnchor(id))
 
 // How a card was asked for: a click (targetNeedsYou, from a row or a chip) or a link (the URL's hash alone, as a page loads with it).
 export type TargetSource = "click" | "link"
@@ -469,21 +482,15 @@ export function useNeedsYouTarget(
   const seen = useRef<string | null>(null)
   const scroll = useEffectEvent(scrollTo)
   useEffect(() => {
-    const ask = (anchor: string, source: TargetSource) => {
+    const onTarget = (event: Event) => {
+      const anchor = (event as CustomEvent<string>).detail
       if (!isNeedsYouAnchor(anchor)) return
-      wanted.current = { anchor, source }
+      wanted.current = { anchor, source: "click" }
       done.current = null
-      if (ready && scroll(anchor, source)) done.current = anchor
+      if (ready && scroll(anchor, "click")) done.current = anchor
     }
-    const onTarget = (event: Event) => ask((event as CustomEvent<string>).detail, "click")
-    // a link pasted into the open page's address, the last card's again included, since a collapse took that one out
-    const onHash = () => ask(hashAnchor(window.location.hash), "link")
     window.addEventListener(TARGET_EVENT, onTarget)
-    window.addEventListener("hashchange", onHash)
-    return () => {
-      window.removeEventListener(TARGET_EVENT, onTarget)
-      window.removeEventListener("hashchange", onHash)
-    }
+    return () => window.removeEventListener(TARGET_EVENT, onTarget)
   }, [ready])
   useEffect(() => {
     const hash = hashAnchor(window.location.hash)
@@ -491,6 +498,7 @@ export function useNeedsYouTarget(
     if (hash !== seen.current) {
       seen.current = hash
       wanted.current = hashTarget(wanted.current, hash)
+      if (!isFollowed(hash)) done.current = null
     }
     const target = wanted.current
     if (!ready || !target || done.current === target.anchor) return

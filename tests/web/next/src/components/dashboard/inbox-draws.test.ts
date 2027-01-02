@@ -321,10 +321,14 @@ describe("how the owner left the Inbox", () => {
     expect(source).toContain(
       "if (toggled !== null) saveFold(item.id, shelf, toggled)\n  }, [item.id, shelf, toggled])\n",
     )
-    // each way to collapse a card drops its own link from the address too
-    expect(source).toContain("if (!open) dropNeedsYouLink(item.id)\n")
-    for (const way of ["        turn(!open)\n", "setOpen={turn}", "onToggle={() => turn(!open)}"])
+    for (const way of ["        setToggled(!open)\n", "setOpen={setToggled}"])
       expect(source).toContain(way)
+    expect(source).toContain("onToggle={() => setToggled(!open)}\n")
+    // a link opens its card once: the list marks it followed on its last step alone, and then leaves the card's fold as it is
+    expect(source).toContain("    markFollowed(anchor)\n    return true\n  })\n")
+    expect(source).toContain(
+      '      unfolded: source === "link" && isFollowed(anchor) ? anchor : unfolded,\n',
+    )
     expect(source).toContain("if (order) saveSeen(order)\n  }, [order])\n")
     // what he takes from behind the button counts over what he had seen
     expect(source).toContain("pinnedView(shown, order ?? seenOrder(shown, seen))\n")
