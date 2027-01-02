@@ -61,7 +61,9 @@ import {
   fromGroup,
   groupPass,
   groupTalk,
+  hearNote,
   missedOne,
+  noteHeard,
   readGroup,
   type Talk,
   wholeGroup,
@@ -240,7 +242,7 @@ export type Mode = {
   draft?: (bodies: string[]) => Promise<string[]>
   // the send of a pending alert on to the alert number; a bridge with none leaves pending alerts as they are
   escalate?: (body: string) => Promise<string>
-  // where a photo or a PDF of a group is kept and how it is downloaded; a bridge with none names only its kind
+  // where a photo, a PDF or a voice note of a group is kept, how it is downloaded and how a note is read; a bridge with none names only its kind
   groupMedia?: GroupMedia
   // the Inbox, for its cards on WhatsApp; a bridge with none sends none
   inbox?: Inbox
@@ -722,7 +724,7 @@ export const groupLine = (
 type Groups = () => Promise<GroupInfo[] | undefined>
 // A group message, on the groups' own queue, while WhatsApp mode is on: a group groups.json names and the owner created is read whole (ADR 0057, group.ts), and any other by its messages to us alone. It answers no card, draft, question or alert, and what is not read is dropped.
 async function inGroup(
-  io: Io & Mode & { talk: Talk },
+  io: Parameters<typeof readGroup>[0] & Io & Mode,
   m: Incoming,
   me: Sock["user"],
   groups: Groups,
@@ -1336,6 +1338,18 @@ export function bridge(io: Io & Mode) {
       (error: Error) => io.log(`ops-wa: a group's message was not handed on: ${error.message}`),
     )
   }
+  // the groups' voice notes are read one at a time, beside every queue, so a long one holds up no message
+  let voiceChain = Promise.resolve()
+  const voice: Parameters<typeof readGroup>[0]["voice"] = (group, entry) => {
+    voiceChain = voiceChain.then(async () => {
+      const done = await hearNote(io, entry)
+      if (done)
+        groupQueue(async () => {
+          await noteHeard(io, group, entry.file!, done.heard)
+          await groupPass(io, list.groups)
+        })
+    })
+  }
   // the ids of the owner's messages whose late copy came with no words yet, since the words can follow under the same id as a live message
   const wordless = new Set<string>()
   const queue = (job: () => Promise<unknown>) => {
@@ -1359,7 +1373,7 @@ export function bridge(io: Io & Mode) {
           for (const m of messages.filter((m) => ofGroup(m) && !m.key.fromMe)) {
             const copy = { ...m }
             groupQueue(() =>
-              inGroup({ ...io, talk }, copy, sock.user, list.groups, type !== "notify"),
+              inGroup({ ...io, talk, voice }, copy, sock.user, list.groups, type !== "notify"),
             )
           }
         }

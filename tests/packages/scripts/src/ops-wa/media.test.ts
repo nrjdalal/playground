@@ -1,15 +1,18 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 
 import { CARVE_OUTS } from "../../../../../packages/safe-delete/src"
 import {
   extensionOf,
+  hearer,
   keep,
   mediaAddress,
   mediaDir,
   modelPath,
+  NOTE_MINUTES,
+  noteHearer,
   type Run,
   stdoutRun,
   transcriber,
@@ -175,6 +178,61 @@ describe("reading a voice note on this Mac", () => {
   })
 })
 
+describe("reading a group's voice note (PG-4851)", () => {
+  const yes = () => true
+  test.each([
+    ["audio/ogg", "ogg"],
+    ["audio/mp4", "mp4"],
+    ["audio/mpeg", "mp3"],
+  ])("%s is read as %s alone, from its own file, for 10 minutes of sound", async (type, format) => {
+    const note = join(scratch(), "note.bin")
+    const argvs: string[][] = []
+    const limits: number[] = []
+    const hear = noteHearer("/m.bin", yes, yes, (ms) => async (argv) => {
+      limits.push(ms)
+      argvs.push(argv)
+      if (argv[0] === "ffmpeg") {
+        await Bun.write(argv.at(-1)!, "wav")
+        await Bun.sleep(20)
+      }
+      return { code: 0, out: " ship it \n" }
+    })
+    expect(await hear(note, type, 5_000)).toEqual({ stops: false, words: "ship it" })
+    expect(argvs[0]!.slice(5, -1)).toEqual(
+      ["-protocol_whitelist", "file", "-f", format, "-i", note]
+        .concat(["-t", String(NOTE_MINUTES * 60)])
+        .concat(["-ar", "16000", "-ac", "1"]),
+    )
+    // one limit over both runs
+    expect(limits[0]).toBeLessThanOrEqual(5_000)
+    expect(limits[1]).toBeLessThanOrEqual(limits[0]! - 15)
+    expect(existsSync(`${note}.wav`)).toBe(false)
+  })
+
+  test("with its time used up, a run still has a limit", async () => {
+    const limits: number[] = []
+    const hear = noteHearer("/m.bin", yes, yes, (ms) => async () => {
+      limits.push(ms)
+      return { code: 1, out: "" }
+    })
+    expect(await hear(join(scratch(), "n"), "audio/ogg", -5)).toBeUndefined()
+    expect(limits).toEqual([1])
+  })
+
+  test.each([
+    [32_000, true],
+    [31_999, false],
+  ])("a wav of %i bytes at a limit of 1 second: it stops there %p", async (size, stops) => {
+    const hear = hearer("/m.bin", yes, yes, async (argv) => {
+      if (argv[0] === "ffmpeg") writeFileSync(argv.at(-1)!, new Uint8Array(size))
+      return { code: 0, out: "words" }
+    })
+    const note = join(scratch(), "n")
+    expect(await hear(note, { format: "ogg", seconds: 1 })).toEqual({ stops, words: "words" })
+    expect(await hear(note)).toEqual({ stops: false, words: "words" })
+  })
+})
+
 describe("a file's address (PG-4808)", () => {
   const HOST = "https://media-abc1.cdn.whatsapp.net"
   const withPart = (part: { password?: string; username?: string }) =>
@@ -245,5 +303,10 @@ describe("whisper-cli's run", () => {
       "echo 'whisper_init_from_file: loading model' >&2; printf ' ship it'; echo 'system_info: n_threads = 4' >&2",
     ])
     expect(heard).toEqual({ code: 0, out: " ship it" })
+  })
+
+  test("one that ignores a plain stop is killed at its limit", async () => {
+    const heard = await stdoutRun(50)(["sh", "-c", "trap '' TERM; while :; do :; done"])
+    expect(heard.code).not.toBe(0)
   })
 })

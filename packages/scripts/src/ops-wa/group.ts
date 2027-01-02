@@ -6,7 +6,7 @@ import { writeAtomic } from "../write-atomic"
 import type { Incoming, Key } from "./bridge"
 import { contextOf, groupNameOf, isNumeric, oursOf, peopleIn, toUs, wordsIn } from "./group-tags"
 import { HOUR, OWNER_WINDOW_MS, ownFolder, readOwn, writeOwn } from "./habits"
-import { keep, sniff, within } from "./media"
+import { type Heard, keep, NOTE_MINUTES, sniff, soundOf, within } from "./media"
 import { createdBy, type GroupInfo, hashOf, sharedGroups } from "./shared-group"
 import {
   captionOf,
@@ -24,10 +24,11 @@ import {
 
 // The groups read whole (ADR 0057): each one wa/groups.json names and the owner created, while WhatsApp mode is on. Every message there reaches the dispatcher as data, in bundles of one group each. Everything here is keyed by the group's id, and its short name is read afresh for each bundle.
 
-// What the bridge needs to keep a photo or a PDF of a group: where, its download, which fails past max bytes, and how long one can take; none keeps no file.
+// What the bridge needs to keep a photo, a PDF or a voice note of a group: where, its download, which fails past max bytes, how long one can take, and a note's words, by its path, its type and the ms it has; none keeps no file.
 export type GroupMedia = {
   dir: string
   download: (m: Incoming, max: number) => Promise<Uint8Array>
+  hear: (path: string, type: string, ms: number) => Promise<Heard | undefined>
   limitMs: number
 }
 type Io = {
@@ -47,6 +48,8 @@ const WAITING_MAX = 200
 const NAME_MAX = 80
 const FILE_NAME_MAX = 120
 export const FILE_MAX = 20_000_000
+// a voice note goes this long after it came at most, a pass more counted in, with its words or without
+export const NOTE_MS = 5 * 60_000
 // a tag or a quote of ours sends the bundle at once, this many times an hour
 export const TAGS_HOUR = 20
 export const DAY_MAX = 200_000_000
@@ -84,13 +87,18 @@ type Entry = {
   fileName?: string
   forwarded?: true
   from?: string
+  // a voice note's alone, and never in its line: its type, until when its words can come, and whether it goes at once then
+  hear?: { atOnce: boolean; type: string; until: number }
   holds?: string
   id?: string
   mark?: string
   notKept?: string
+  notTranscribed?: true
   quotes?: string
   text?: string
   toUs?: true
+  transcript?: string
+  transcriptStops?: string
   unverifiedName?: string
 }
 // groups/<a hash of the group's id>.json, the groups' queue's alone: the messages that wait for the next bundle, since when and until when they came, how many older ones were left out, how many could not be read, the last 200 heard, by writer and id, and when the last hour's messages to us came.
@@ -197,12 +205,13 @@ export const fromGroup = async (dir: string, bytes: Uint8Array): Promise<boolean
   return list.split("\n").includes(hashOf(bytes))
 }
 
-const ONLY = "ops-wa keeps a photo or a PDF alone"
-// A photo or a PDF kept beside the owner's own files, known by its first bytes, whatever type or name its sender gave; else why it was not kept. The day's files and bytes count for all groups together.
+const ONLY = "ops-wa keeps a photo, a PDF or a voice note alone"
+// A photo, a PDF or a voice note kept beside the owner's own files, known by its first bytes, whatever type or name its sender gave; else why it was not kept. The day's files and bytes count for all groups together.
 async function fileOf(io: Io, m: Incoming, part: Part, kind: string) {
   // a photo sent as a document is a photo too
   const known = /^(application\/pdf|image\/)/.test(str(part?.mimetype) ?? "")
-  if (!io.groupMedia || !(kind === "imageMessage" || (kind === "documentMessage" && known)))
+  const note = kind === "audioMessage"
+  if (!io.groupMedia || !(note || kind === "imageMessage" || (kind === "documentMessage" && known)))
     return { notKept: ONLY }
   const now = io.now()
   const day = new Date(now).toISOString().slice(0, 10)
@@ -224,14 +233,49 @@ async function fileOf(io: Io, m: Incoming, part: Part, kind: string) {
     await count(0)
     const bytes = await within(io.groupMedia.limitMs, io.groupMedia.download(m, room))
     await count(bytes.length)
-    const type = sniff(bytes)
+    const type = note ? soundOf(bytes) : sniff(bytes)
     if (!type) return { notKept: ONLY }
     await appendFile(filesOf(io.dir), `\n${hashOf(bytes)}\n`, { mode: 0o600 })
-    return { file: await keep(io.groupMedia.dir, now, type, bytes) }
+    return {
+      file: await keep(io.groupMedia.dir, now, type, bytes),
+      ...(note && { hear: { atOnce: false, type, until: now + NOTE_MS } }),
+    }
   } catch {
     io.log("ops-wa: a file of a group was not kept")
     return { notKept: "ops-wa could not download it" }
   }
+}
+
+// Pure: whether a voice note's words can still come, so its entry waits for them.
+const waits = ({ hear }: Entry, now: number) => !!hear && hear.until > now
+// Pure: an entry as its line.
+const lineOf = ({ hear, ...entry }: Entry) =>
+  dataJson(hear && !entry.transcript ? { ...entry, notTranscribed: true } : entry)
+
+// A kept voice note's words, read beside the groups' queue; undefined when its time ran out before its turn, so it goes without them.
+export const hearNote = async (io: Io, { file, hear }: Entry) => {
+  const left = hear!.until - io.now()
+  if (left <= 0) return undefined
+  try {
+    return { heard: await io.groupMedia!.hear(file!, hear!.type, left) }
+  } catch {
+    return { heard: undefined }
+  }
+}
+// What came of it, on the groups' queue: its entry is ready, with its words if there are any. One that was deleted, or that went without them, is gone from the state, so late words go nowhere.
+export async function noteHeard(io: Io, group: string, file: string, heard: Heard | undefined) {
+  const state = await stateOf(io.dir, group, io.now())
+  const entry = state.waiting.find((one) => one.hear && one.file === file)
+  if (!entry) return
+  entry.hear!.until = 0
+  if (heard) {
+    const cut = heard.words.length - BUNDLE_CHARS
+    if (cut > 0) entry.cut = cut
+    entry.transcript = heard.words.slice(0, BUNDLE_CHARS)
+    if (heard.stops)
+      entry.transcriptStops = `at ${NOTE_MINUTES} minutes, the most ops-wa reads of a note`
+  }
+  await save(io.dir, state)
 }
 
 // The bundle's line: our own words first, then one JSON object a message.
@@ -261,9 +305,9 @@ export async function missedOne(io: Io, group: string, m: Incoming) {
   await save(io.dir, state)
 }
 
-// One message of a group read whole. It waits for its group's bundle, or sends it at once when it tags us or quotes us. A message with nothing in it yet is not marked as heard, since its words can follow under the same id.
+// One message of a group read whole. It waits for its group's bundle, or sends it at once when it tags us or quotes us, a voice note once its words are in. A message with nothing in it yet is not marked as heard, since its words can follow under the same id.
 export async function readGroup(
-  io: Io & { talk: Talk },
+  io: Io & { talk: Talk; voice: (group: string, entry: Entry) => void },
   group: GroupInfo,
   m: Incoming,
   me: { id?: string; lid?: string } | null | undefined,
@@ -339,25 +383,29 @@ export async function readGroup(
   state.tags = state.tags.filter((at) => at <= now && now - at < HOUR)
   const atOnce = ours && state.tags.length < TAGS_HOUR
   if (atOnce) state.tags.push(now)
+  if (entry.hear) entry.hear.atOnce = atOnce
   await save(io.dir, state)
-  if (atOnce) await bundle(io, state, true)
+  if (entry.hear) io.voice(group.id, entry)
+  else if (atOnce) await bundle(io, state, entry)
 }
 
-// What waits as one line of data, by the group's short name as it is now; what does not fit waits for the next, which at once is the oldest of them, so the message that sent it always goes. A group with no name any more keeps no word.
-async function bundle(io: Io, state: State, atOnce = false) {
+// What waits as one line of data, by the group's short name as it is now; what does not fit waits for the next, which at once is the oldest of them, and never first, the message that sent it. A voice note whose words can still come stays, and goes at once when they are in. A group with no name any more keeps no word.
+async function bundle(io: Io, state: State, first?: Entry) {
   const name = await groupNameOf(dirname(io.dir), state.group)
   if (!name) return empty(io, state)
-  const all = state.waiting.map(dataJson)
-  const fits: string[] = []
+  const at = io.now()
+  const ready = state.waiting.filter((entry) => !waits(entry, at))
+  const fits = new Map<Entry, string>()
   let chars = 0
-  for (const line of atOnce ? all.toReversed() : all) {
-    if (fits.length > 0 && chars + line.length > BUNDLE_CHARS) break
-    fits.push(line)
+  for (const entry of first ? new Set([first, ...ready.toReversed()]) : ready) {
+    const line = lineOf(entry)
+    if (fits.size > 0 && chars + line.length > BUNDLE_CHARS) break
+    fits.set(entry, line)
     chars += line.length
   }
-  const lines = atOnce ? fits.toReversed() : fits
-  const rest = all.length - lines.length
-  const waiting = atOnce ? state.waiting.slice(0, rest) : state.waiting.slice(lines.length)
+  const lines = ready.flatMap((entry) => fits.get(entry) ?? [])
+  const waiting = state.waiting.filter((entry) => !fits.has(entry))
+  for (const entry of waiting) if (waits(entry, at)) entry.hear!.atOnce = true
   await io.relay("dispatcher", bundleLine(name, lines, state), true)
   const now = io.now()
   await save(io.dir, { ...state, last: now, left: 0, missed: 0, since: now, waiting })
@@ -386,15 +434,19 @@ export async function groupPass(
       continue
     }
     const now = io.now()
+    const ready = state.waiting.filter((entry) => !waits(entry, now))
+    if (ready.length === 0 && state.missed === 0) continue
+    const first = ready.find((entry) => entry.hear?.atOnce)
     const due =
+      first ||
       now - Math.min(state.last, now) >= QUIET_MS ||
       now - Math.min(state.since, now) > BUNDLE_MS - PASS_MS
     if (!due) continue
     const list = await groups().catch(() => undefined)
     // with no list who created the group is not known, so its words wait for the next pass
     if (!list) continue
-    await (wholeGroup(list, state.group, io.owner) ? bundle(io, state) : empty(io, state)).catch(
-      (error: Error) => io.log(`ops-wa: a group's messages wait: ${error.message}`),
-    )
+    await (
+      wholeGroup(list, state.group, io.owner) ? bundle(io, state, first) : empty(io, state)
+    ).catch((error: Error) => io.log(`ops-wa: a group's messages wait: ${error.message}`))
   }
 }
