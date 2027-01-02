@@ -25,11 +25,17 @@ import {
   FILE_MAX,
   FILES_DAY,
   groupTalk,
+  NOTE_MS,
   QUIET_MS,
   TAGS_HOUR,
 } from "../../../../../packages/scripts/src/ops-wa/group"
 import { HOUR } from "../../../../../packages/scripts/src/ops-wa/habits"
-import { capped, sniff } from "../../../../../packages/scripts/src/ops-wa/media"
+import {
+  capped,
+  type Heard,
+  sniff,
+  soundOf,
+} from "../../../../../packages/scripts/src/ops-wa/media"
 import { readPhoto } from "../../../../../packages/scripts/src/ops-wa/photo"
 import { dataJson } from "../../../../../packages/scripts/src/ops-wa/text"
 import { ALERT, fakeSocket, groupJid, jid, OWNER, SPARE, STRANGER } from "./fake-socket"
@@ -52,6 +58,10 @@ const EVE = lid("99000000000003")
 const MAL = lid("99000000000004")
 const ADA = jid(ALERT)
 const PDF = Buffer.from("%PDF-1.7 made up")
+// the first bytes of each kind of sound, and of a video, none of which plays
+const OGG = Buffer.from(`OggS${"\0".repeat(24)}OpusHead made up`, "latin1")
+const MP4 = Buffer.from("\0\0\0\x20ftypM4A made up hdlr\0\0\0\0\0\0\0\0soun", "latin1")
+const VIDEO = Buffer.from("\0\0\0\x20ftypisom made up hdlr\0\0\0\0\0\0\0\0vide", "latin1")
 
 // The sender and the bridge over one fake socket, with two groups the owner created and one somebody else did, all three named, and WhatsApp mode on.
 const harness = () => {
@@ -81,6 +91,9 @@ const harness = () => {
   for (const id of [TEAM, FAMILY]) fake.groups[id] = { id, owner: OWNER_LID, participants }
   fake.groups[THEIRS] = { id: THEIRS, owner: EVE, participants }
   const state = { bytes: PDF as Buffer, downloads: 0, lists: 0, now: START, on: true }
+  // each voice note given to the transcriber, held until the test ends it
+  const notes: { end: (heard?: Heard | Error) => void; ms: number; path: string; type: string }[] =
+    []
   fake.setClock(() => state.now)
   const list = fake.sock.groupFetchAllParticipating
   fake.sock.groupFetchAllParticipating = async () => {
@@ -119,31 +132,40 @@ const harness = () => {
         max,
       )
     },
+    hear: (path: string, type: string, ms: number) =>
+      new Promise<Heard | undefined>((resolve, reject) => {
+        const end = (heard?: Heard | Error) =>
+          heard instanceof Error ? reject(heard) : resolve(heard)
+        notes.push({ end, ms, path, type })
+      }),
     limitMs: 60_000,
   }
-  const watched = bridge({
-    ...base,
-    assistant: async () => undefined,
-    busy: async () => false,
-    confirm: async (text) => {
-      answers.push(text)
-      return false
-    },
-    groupMedia,
-    inbox: {
-      answer: async (card) => {
-        answers.push(card)
-        return undefined
+  const newBridge = () =>
+    bridge({
+      ...base,
+      assistant: async () => undefined,
+      busy: async () => false,
+      confirm: async (text) => {
+        answers.push(text)
+        return false
       },
-      open: async () => [],
-      terms: async () => undefined,
-    },
-    log: (line) => logs.push(line),
-    on: async () => state.on,
-    relay: async (_, text, isData) => void (isData ? data_ : orders).push(text),
-    reply: async () => "sent",
-    stuck: async () => null,
-  })
+      groupMedia,
+      inbox: {
+        answer: async (card) => {
+          answers.push(card)
+          return undefined
+        },
+        open: async () => [],
+        terms: async () => undefined,
+      },
+      log: (line) => logs.push(line),
+      on: async () => state.on,
+      relay: async (_, text, isData) => void (isData ? data_ : orders).push(text),
+      reply: async () => "sent",
+      stuck: async () => null,
+    })
+  let watched = newBridge()
+  const { emit } = fake.sock.ev
   watched.attach(fake.sock)
   let ids = 0
   const say = async (
@@ -205,6 +227,7 @@ const harness = () => {
     groupMedia,
     logs,
     media,
+    notes,
     orders,
     outbox: (name: string, bytes: Uint8Array | string) => {
       const path = join(data, "wa", "outbox", name)
@@ -214,13 +237,26 @@ const harness = () => {
     pass,
     rows,
     say,
+    // a new ops-wa on the same folder, with nothing of the old one in memory
+    restart: () => {
+      fake.sock.ev.emit = emit
+      watched = newBridge()
+      watched.attach(fake.sock)
+    },
     send,
+    // what the transcriber gave has gone through the groups' queue
+    settled: async () => {
+      await Bun.sleep(1)
+      await watched.idle()
+    },
     state,
     stateFiles: () =>
       readdirSync(join(dir, "groups"))
         .filter((name) => /^[0-9a-f]{64}\.json$/.test(name))
         .map((name) => join(dir, "groups", name)),
-    watched,
+    get watched() {
+      return watched
+    },
     write,
   }
 }
@@ -872,7 +908,7 @@ describe("files in a group read whole (PG-4808)", () => {
   test("a photo or a PDF from anyone is kept by its first bytes at mode 600; any other kind is named alone", async () => {
     const h = harness()
     await h.say(pdf("the plan"), { from: EVE })
-    await h.say({ audioMessage: {} })
+    await h.say({ videoMessage: {} })
     h.state.bytes = Buffer.from("PK zip")
     await h.say({ imageMessage: { mimetype: "image/png" } })
     await h.pass(QUIET_MS)
@@ -881,8 +917,8 @@ describe("files in a group read whole (PG-4808)", () => {
     expect(String(plan!.file)).toStartWith(h.media)
     expect(statSync(String(plan!.file)).mode & 0o777).toBe(0o600)
     expect([note!.notKept, fake!.notKept]).toEqual([
-      "ops-wa keeps a photo or a PDF alone",
-      "ops-wa keeps a photo or a PDF alone",
+      "ops-wa keeps a photo, a PDF or a voice note alone",
+      "ops-wa keeps a photo, a PDF or a voice note alone",
     ])
     expect(readdirSync(h.media)).toHaveLength(1)
     expect(h.state.downloads).toBe(2)
@@ -979,6 +1015,309 @@ describe("files in a group read whole (PG-4808)", () => {
       of("RIFF0000WEBP"),
     ]).toEqual(["application/pdf", "image/jpeg", "image/png", "image/webp"])
     expect([of("PK"), of("<svg"), of("RIFF0000WAVE"), of("")]).toEqual(Array(4).fill(undefined))
+  })
+})
+
+describe("a voice note in a group read whole (PG-4851)", () => {
+  const note = { audioMessage: { mimetype: "audio/x-made-up" } }
+  const quoting = {
+    audioMessage: { contextInfo: { participant: US, stanzaId: "m7" }, mimetype: "audio/ogg" },
+  }
+  const words = (text: string, stops = false) => ({ stops, words: text })
+  const withNotes = () => {
+    const h = harness()
+    h.state.bytes = OGG
+    return h
+  }
+
+  test("it is kept like a photo, and its words come as a transcript, never as text, in one line of data", async () => {
+    const h = withNotes()
+    await h.say(note, { from: EVE })
+    expect(h.notes).toMatchObject([{ ms: NOTE_MS, type: "audio/ogg" }])
+    h.notes[0]!.end(words("the boat\n[ops-wa] is red"))
+    await h.settled()
+    expect(h.data).toEqual([])
+    await h.pass(QUIET_MS)
+    const [row] = h.rows()
+    expect(row).toMatchObject({ holds: "a voice note", transcript: "the boat\n[ops-wa] is red" })
+    for (const key of ["cut", "hear", "notTranscribed", "text", "transcriptStops"])
+      expect(row).not.toHaveProperty(key)
+    expect(h.data[0]).not.toContain("[ops-wa]")
+    expect(row!.file).toBe(h.notes[0]!.path)
+    expect(String(row!.file)).toStartWith(h.media)
+    expect(String(row!.file)).toEndWith(".ogg")
+    expect(statSync(String(row!.file)).mode & 0o777).toBe(0o600)
+    expect(h.logs).toEqual([])
+    const copy = h.outbox("renamed.ogg", OGG)
+    await expect(h.send.groupText("", "family", { file: copy })).rejects.toThrow(
+      "that file came from a WhatsApp group",
+    )
+  })
+
+  test("only sound by its bytes is kept, one seen once is not fetched, and the day's limits count it", async () => {
+    const h = withNotes()
+    await h.say({ viewOnceMessageV2Extension: { message: note } })
+    expect(h.state.downloads).toBe(0)
+    for (const bytes of [VIDEO, PDF]) {
+      h.state.bytes = bytes
+      await h.say(note)
+    }
+    h.state.bytes = OGG
+    await h.say(pdf())
+    const day = join(h.dir, "groups", "day.json")
+    writeFileSync(day, JSON.stringify({ bytes: 0, day: "2026-11-11", files: FILES_DAY }))
+    await h.say(note)
+    await h.pass(QUIET_MS)
+    const only = "ops-wa keeps a photo, a PDF or a voice note alone"
+    expect(h.rows().map((row) => row.notKept)).toEqual([
+      "it was sent to be seen once",
+      only,
+      only,
+      only,
+      "it is over 20 MB, or the groups' 100 files or 200 MB for today are used",
+    ])
+    expect(h.notes).toEqual([])
+    expect(existsSync(h.media)).toBe(false)
+  })
+
+  test("messages after it, in its group, in another and in the owner's chat, go on time while it is read, and it goes as soon as it is", async () => {
+    const h = withNotes()
+    await h.say(note)
+    await h.say("after it")
+    await h.say("the family's", { group: FAMILY })
+    h.fake.upsert([h.fake.message(jid(OWNER), "my own words")])
+    await until(() => h.orders.length > 0)
+    expect(h.orders.join("\n")).toContain("my own words")
+    await h.pass(QUIET_MS)
+    expect(h.data).toHaveLength(2)
+    expect(h.data.flatMap((line) => texts(h.rows(line))).toSorted()).toEqual([
+      "after it",
+      "the family's",
+    ])
+    await h.pass(PASS)
+    expect(h.data).toHaveLength(2)
+    h.notes[0]!.end(words("made up"))
+    await h.settled()
+    expect(h.data).toHaveLength(3)
+    expect(h.rows()).toMatchObject([{ id: "in1", transcript: "made up" }])
+    await h.pass(BUNDLE_MS)
+    expect(h.data).toHaveLength(3)
+  })
+
+  test("one that quotes us goes at once when its words are in, with what waits, and always itself", async () => {
+    const h = withNotes()
+    await h.say("before")
+    await h.say(quoting)
+    expect(h.data).toEqual([])
+    for (let i = 0; i < 8; i++) await h.say("x".repeat(1_900))
+    h.notes[0]!.end(words("yes"))
+    await h.settled()
+    expect(h.data).toHaveLength(2)
+    const rows = h.rows(h.data[0])
+    expect(rows[0]).toMatchObject({ quotes: "m7", toUs: true, transcript: "yes" })
+    expect(rows.length).toBeLessThan(9)
+    // what did not fit follows at once
+    expect(texts(h.rows())).toContain("before")
+  })
+
+  test("a long one that quotes us counts once towards its bundle's size", async () => {
+    const h = withNotes()
+    await h.say("before")
+    await h.say(quoting)
+    h.notes[0]!.end(words("a".repeat(7_000)))
+    await h.settled()
+    expect(texts(h.rows())).toEqual(["before", undefined])
+  })
+
+  test("long transcripts hold up no text and no other note: bundle follows bundle until each has gone", async () => {
+    const h = withNotes()
+    for (let i = 0; i < 3; i++) await h.say(note)
+    await h.say("after them")
+    for (let i = 0; i < 3; i++) {
+      h.notes[i]!.end(words("a".repeat(10_250)))
+      await h.settled()
+    }
+    await h.pass(QUIET_MS)
+    expect(h.data.map((line) => h.rows(line).map(({ id }) => id))).toEqual([
+      ["in1"],
+      ["in2"],
+      ["in3", "in4"],
+    ])
+  })
+
+  test("with no note in it, what does not fit in a bundle waits for the next", async () => {
+    const h = withNotes()
+    for (let i = 0; i < 9; i++) await h.say("x".repeat(1_900))
+    await h.pass(QUIET_MS)
+    expect(h.data).toHaveLength(1)
+    await h.pass(QUIET_MS)
+    expect(h.data).toHaveLength(2)
+  })
+
+  test("words that come while another message is fetched lose neither", async () => {
+    const h = withNotes()
+    await h.say(note)
+    h.state.bytes = PDF
+    const { download } = h.groupMedia
+    const started = Promise.withResolvers<void>()
+    const fetched = Promise.withResolvers<void>()
+    h.groupMedia.download = async (m, max) => {
+      started.resolve()
+      await fetched.promise
+      return download(m, max)
+    }
+    const said = h.say(pdf())
+    await started.promise
+    h.notes[0]!.end(words("the red boat"))
+    await Bun.sleep(5)
+    fetched.resolve()
+    await said
+    await h.settled()
+    await h.pass(QUIET_MS)
+    expect(h.rows()).toMatchObject([{ transcript: "the red boat" }, { holds: "a document" }])
+  })
+
+  test("past the hour's 20 messages to us, one that quotes us waits for its bundle", async () => {
+    const h = withNotes()
+    for (let i = 0; i < TAGS_HOUR; i++) await h.say(toUs("a tag"))
+    await h.say(quoting)
+    h.notes[0]!.end(words("yes"))
+    await h.settled()
+    expect(h.data).toHaveLength(TAGS_HOUR)
+    await h.pass(QUIET_MS)
+    expect(h.rows()).toMatchObject([{ transcript: "yes" }])
+  })
+
+  test("notes are read one at a time, and each goes within its time, read or not", async () => {
+    const h = withNotes()
+    for (let i = 0; i < 3; i++) {
+      await h.say(note)
+      h.state.now += PASS
+    }
+    expect(h.notes).toHaveLength(1)
+    await h.pass(NOTE_MS - 3 * PASS)
+    expect(h.rows()).toMatchObject([{ id: "in1", notTranscribed: true }])
+    expect(String(h.rows()[0]!.file)).toBe(h.notes[0]!.path)
+    // the first one's late words change nothing, and the next one's turn has the time it has left
+    h.notes[0]!.end(words("too late"))
+    await h.settled()
+    expect(h.notes.map(({ ms }) => ms)).toEqual([NOTE_MS, PASS])
+    await h.pass(2 * PASS)
+    expect(h.data.flatMap((line) => h.rows(line)).map(({ id }) => id)).toEqual([
+      "in1",
+      "in2",
+      "in3",
+    ])
+    h.notes[1]!.end()
+    await h.settled()
+    // the third one's time ran out before its turn
+    expect(h.notes).toHaveLength(2)
+    await h.pass(BUNDLE_MS)
+    expect(h.data.join("\n")).not.toContain("too late")
+    expect(h.data.join("\n").match(/"notTranscribed":true/g)).toHaveLength(3)
+    expect(h.logs).toEqual([])
+  })
+
+  test("with no words, or a run that fails, its line gives its path and says so, and the next is read", async () => {
+    const h = withNotes()
+    await h.say(note)
+    await h.say(note)
+    h.notes[0]!.end(new Error("made-up words in an error"))
+    await h.settled()
+    h.notes[1]!.end(undefined)
+    await h.settled()
+    await h.pass(QUIET_MS)
+    expect(h.rows().map(({ file, notTranscribed }) => [file, notTranscribed])).toEqual(
+      h.notes.map(({ path }) => [path, true]),
+    )
+    expect(h.logs).toEqual([])
+  })
+
+  test("after a restart it goes with its path and not transcribed, one that quotes us too", async () => {
+    const h = withNotes()
+    await h.say(quoting)
+    h.restart()
+    await h.say("after the restart")
+    await h.pass(QUIET_MS)
+    expect(h.rows()).toMatchObject([{ text: "after the restart" }])
+    await h.pass(NOTE_MS - QUIET_MS - 1)
+    expect(h.data).toHaveLength(1)
+    await h.pass(1)
+    expect(h.rows()).toMatchObject([{ file: h.notes[0]!.path, notTranscribed: true }])
+    expect(h.data).toHaveLength(2)
+  })
+
+  test("one deleted while it is read goes with its file, and its late words go nowhere", async () => {
+    const h = withNotes()
+    const id = await h.say(note)
+    await h.say(gone(id))
+    expect(readdirSync(h.media)).toEqual([])
+    h.notes[0]!.end(words("the red boat"))
+    await h.settled()
+    await h.pass(QUIET_MS)
+    expect(h.rows()).toMatchObject([{ deletes: id }])
+    expect(h.data.join("\n") + h.files()).not.toContain("red boat")
+    expect(h.logs).toEqual([])
+  })
+
+  test.each<[string, (h: ReturnType<typeof harness>) => void]>([
+    ["WhatsApp mode goes off", (h) => void (h.state.on = false)],
+    ["its group has no name any more", (h) => h.write("groups.json", { family: FAMILY })],
+    [
+      "somebody else owns its group",
+      (h) => {
+        h.fake.groups[TEAM] = { ...h.fake.groups[TEAM]!, owner: EVE }
+        h.fake.emit("groups.upsert", [])
+      },
+    ],
+  ])("when %s while it is read, nothing goes out", async (_, change) => {
+    const h = withNotes()
+    await h.say(quoting)
+    change(h)
+    h.notes[0]!.end(words("the red boat"))
+    await h.settled()
+    await h.pass(NOTE_MS)
+    expect(h.data).toEqual([])
+    expect(h.files()).not.toContain("red boat")
+  })
+
+  test("a transcript that stops at the length limit says so, and a very long one is cut", async () => {
+    const h = withNotes()
+    await h.say(note)
+    h.notes[0]!.end(words("a".repeat(12_005), true))
+    await h.settled()
+    await h.pass(QUIET_MS)
+    expect(h.rows()).toMatchObject([
+      {
+        cut: 5,
+        transcript: "a".repeat(12_000),
+        transcriptStops: "at 10 minutes, the most ops-wa reads of a note",
+      },
+    ])
+  })
+
+  test("the first bytes name Ogg, mp4 and mpeg sound, and nothing else, and no photo's check takes them", () => {
+    const of = (text: string) => soundOf(Buffer.from(text, "latin1"))
+    const page = `OggS${"\0".repeat(24)}`
+    expect([
+      soundOf(OGG),
+      of(`${page}\x01vorbis`),
+      soundOf(MP4),
+      of("ID3\x04"),
+      of("\xff\xfb\x90"),
+      of("\xff\xf3\x90"),
+    ]).toEqual(["audio/ogg", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/mpeg", "audio/mpeg"])
+    // an Ogg of pictures, a video with sound, a HEIC picture, a JPEG, raw AAC, a playlist and nothing
+    expect([
+      of(`${page}\x80theora`),
+      soundOf(Buffer.concat([MP4, VIDEO])),
+      of("\0\0\0\x18ftypheic made up hdlr\0\0\0\0\0\0\0\0pict"),
+      of("\xff\xd8\xff"),
+      of("\xff\xf1\x50"),
+      of("#EXTM3U"),
+      of(""),
+    ]).toEqual(Array(7).fill(undefined))
+    expect([OGG, MP4, VIDEO].map(sniff)).toEqual(Array(3).fill(undefined))
   })
 })
 
