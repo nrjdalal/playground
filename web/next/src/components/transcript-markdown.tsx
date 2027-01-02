@@ -116,20 +116,19 @@ const CodeLinksContext = createContext<{
   scoped: ReadonlyMap<string, ReadonlyMap<string, string>>
 } | null>(null)
 
-// A link to an Inbox card opens it the way a sidebar row's does, showing its tab first when another tab shows; go lets the browser follow the link too.
-const openCard =
-  (anchor: string, go = false) =>
-  (event: MouseEvent) => {
-    if (!go) event.preventDefault()
-    targetNeedsYou(anchor.slice(needsYouAnchor("").length))
-  }
+// A link of this app to an Inbox card opens it the way a sidebar row's does, showing its tab first when another tab shows; the browser follows it too, but for a short one on the Inbox, and alone follows one that a held key opens in a new tab or window.
+const openCard = (href: string, onInbox: boolean) => (event: MouseEvent) => {
+  const card = linkedCard(href)
+  if (!card || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (onInbox && href.startsWith("#")) event.preventDefault()
+  targetNeedsYou(card.slice(needsYouAnchor("").length))
+}
 
 // Markdown links, autolinks and raw <a> tags alike arrive here, after transcriptUrlTransform: an http or https link opens at once, another site's in a new tab with no opener or referrer, our own in this one, and any other href shows as its text. target and rel are set here last, so a raw tag's own cannot change them. A link to a live agent's view (an @Name) keeps the agent's raw session name on hover, as the sender label does.
 function TranscriptLink({ children, href, ...props }: ComponentProps<"a">) {
   const { sessions } = use(SessionsContext)
   const onInbox = use(InboxRefsContext) !== null
   const link = typeof href === "string" ? transcriptLink(href, config.app.url) : null
-  const card = link && !link.external ? linkedCard(link.href) : null
   const worker = sessions && link && !link.external ? viewWorker(link.href, sessions) : null
   if (!link) return <span>{children}</span>
   const kept = Object.fromEntries(
@@ -144,8 +143,9 @@ function TranscriptLink({ children, href, ...props }: ComponentProps<"a">) {
       className="text-primary font-medium wrap-anywhere underline"
       data-streamdown="link"
       href={link.href}
-      {...(link.external ? { rel: "noopener noreferrer", target: "_blank" } : {})}
-      {...(card ? { onClick: openCard(card, !(onInbox && link.href.startsWith("#"))) } : {})}
+      {...(link.external
+        ? { rel: "noopener noreferrer", target: "_blank" }
+        : { onClick: openCard(link.href, onInbox) })}
     >
       {children}
     </a>
@@ -375,10 +375,10 @@ function CodeLinks({ parts }: { parts: ReturnType<typeof codeLinkParts> }) {
     if ("ref" in part) {
       const card = cardOf?.(part.ref)
       if (!card) return part.text
-      const anchor = needsYouAnchor(card.id)
+      const href = `#${needsYouAnchor(card.id)}`
       return (
         <Hint content={card.title} key={index}>
-          <a className={CODE_LINK} href={`#${anchor}`} onClick={openCard(anchor)}>
+          <a className={CODE_LINK} href={href} onClick={openCard(href, true)}>
             {part.text}
           </a>
         </Hint>

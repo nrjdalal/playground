@@ -931,11 +931,16 @@ describe("links in a card's code block", () => {
   // read from the source, since a page drawn once to words holds no handler
   test("every link of this app to a card asks for its card on a click, and only a short one on the Inbox keeps the browser from following it", async () => {
     const source = await Bun.file(join(web, "src/components/transcript-markdown.tsx")).text()
-    expect(source).toContain("const card = link && !link.external ? linkedCard(link.href) : null\n")
+    // a link in a text, and a #iN in a code block
+    for (const way of [
+      ": { onClick: openCard(link.href, onInbox) })}\n",
+      "onClick={openCard(href, true)}>\n",
+    ])
+      expect(source).toContain(way)
+    // a click with a held key is the browser's alone
     expect(source).toContain(
-      '{...(card ? { onClick: openCard(card, !(onInbox && link.href.startsWith("#"))) } : {})}\n',
+      '  const card = linkedCard(href)\n  if (!card || event.ctrlKey || event.metaKey || event.shiftKey) return\n  if (onInbox && href.startsWith("#")) event.preventDefault()\n  targetNeedsYou(',
     )
-    expect(source).toContain("    if (!go) event.preventDefault()\n    targetNeedsYou(")
   })
 
   test("off a card, in a transcript, a code block draws as it did, linking nothing", () => {
